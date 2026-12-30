@@ -42,6 +42,7 @@ import {
 } from "../providers/openai-sidecar";
 import { previewRouteModel, routeModel } from "../router";
 import { handleAlphaSearchSidecarFallback, handleDevinAlphaSearch } from "../web-search/alpha-search";
+import { resolveSidecarBackend } from "../web-search/sidecar-providers";
 import { readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
 import { ForwardAdmissionCredentialError, validateForwardAdmissionCredential } from "./auth-cors";
 import type { RequestLogContext } from "./request-log";
@@ -148,7 +149,11 @@ export async function handleSearch(
   }
   const { forwardCandidates: candidates, unsupported } = selectOpenAiForwardSidecar(config);
   if (unsupported) return providerCapabilityRefusal(unsupported);
-  if (candidates.length === 0) {
+  // An explicit non-openai sidecar backend is the operator's choice for the built-in
+  // Codex search endpoint; serve it through that backend instead of relaying to ChatGPT.
+  const configuredWebBackend = config.webSearchSidecar?.enabled === false
+    ? "openai" : resolveSidecarBackend(config.webSearchSidecar?.backend);
+  if (candidates.length === 0 || configuredWebBackend !== "openai") {
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }
 

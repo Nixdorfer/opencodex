@@ -12,6 +12,7 @@ import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
 import { modelInList } from "../../types";
 import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
+import { applyModelEffortPolicyToCatalogEntry, DEFAULT_MODEL_REASONING_EFFORT, modelReasoningLevels, reasoningEffortsAreCapable } from "../../reasoning-effort-policy";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { getProviderRegistryEntry } from "../../providers/registry";
@@ -38,7 +39,7 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
-import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
+import { repairPersistentLevel } from "./persistent-reasoning";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
@@ -60,45 +61,10 @@ import {
 export function nativeEffortClamp(slug: string, effort: string | undefined): string | null {
   if (!effort) return null;
   if (slug.includes("/")) return null; // routed models map efforts in their adapters
-  if (effort === "persistent" || effort === "disabled") {
-    if (nativeModelSupportsPersistent(slug)) return effort === "persistent" ? "disabled" : null;
-    return nativeEffortClamp(slug, "max") ?? "max";
-  }
-  // `ultra` is a client-facing catalog choice (max reasoning plus proactive delegation) that
-  // codex-rs converts to `max` before any request (core/src/client.rs
-  // `reasoning_effort_for_request`). The ChatGPT backend rejects it with HTTP 400 even for a
-  // model whose pinned ladder lists it (#7590), so it is never a native wire value: fold it to
-  // `max`, then clamp `max` like a direct selection.
-  const wire = effort === "ultra" ? "max" : effort;
-  const entry = UPSTREAM_NATIVE_ENTRIES.get(slug);
-  const levels = Array.isArray(entry?.supported_reasoning_levels)
-    ? entry.supported_reasoning_levels as Array<{ effort?: string }>
-    : [];
-  if (levels.length === 0) {
-    if (wire !== "max") return null;
-    // No row to read. Discovered and configured natives have one, so this is a model nothing has
-    // described yet, or a retired slug a client still asks for. Every GPT-5.6 or newer row
-    // upstream ships lists a real max rung, so a newer id keeps it: folding it to xhigh would
-    // silently weaken a model released after this build. Older ids (gpt-5.5, gpt-5.4) really
-    // stop at xhigh, where the ChatGPT backend error names exactly none..xhigh.
-    if (!isGpt56NativeSlug(slug) && !isMaxRungGeneration(slug)) return "xhigh";
-    return effort === wire ? null : wire;
-  }
-  const supported = levels.flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
-  if (supported.includes(wire)) return effort === wire ? null : wire;
-  const rank = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-  const requestedRank = rank.indexOf(wire);
-  if (requestedRank < 0) return null;
-  const available = supported.filter(e => rank.includes(e)).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
-  return available.filter(e => rank.indexOf(e) <= requestedRank).at(-1) ?? available[0] ?? null;
-}
-
-/** `gpt-<major>[.<minor>]` at 5.6 or later. Unversioned and look-alike ids (gpt-4o, gpt-60b) are not. */
-function isMaxRungGeneration(slug: string): boolean {
-  const version = /^gpt-(\d{1,2})(?:\.(\d{1,2}))?(?:-|$)/.exec(slug);
-  if (!version) return false;
-  const major = Number(version[1]);
-  return major > 5 || (major === 5 && Number(version[2] ?? 0) >= 6);
+  if (effort === "low" || effort === "high") return null;
+  // Local policy: native effort is a closed low/high ladder; everything above high (and any
+  // legacy level/mode) is delivered as high.
+  return "high";
 }
 
 export function shouldApplyNativeEffortClamp(
@@ -317,6 +283,11 @@ export function applyReasoningLevels(
   suppressSyntheticMax = false,
 ): void {
   let efforts = keepReasoningLevels(effortsOverride) ?? ROUTED_REASONING_LEVELS.map(l => l.effort);
+  if (reasoningEffortsAreCapable(efforts)) {
+    entry.supported_reasoning_levels = modelReasoningLevels();
+    entry.default_reasoning_level = DEFAULT_MODEL_REASONING_EFFORT;
+    return;
+  }
   // Mock top tiers (user decision 260709): reasoning-capable routed models advertise `max` even when
   // the provider ladder stops lower, unless the model opts out of that synthesis.
   if (!preserveExact && efforts.length > 0 && efforts.some(effort => effort !== "none" && effort !== "minimal")) {
@@ -370,6 +341,10 @@ export function ensureGpt56ReasoningLevels(entry: RawEntry): void {
   const levels = Array.isArray(entry.supported_reasoning_levels)
     ? entry.supported_reasoning_levels as Array<Partial<CodexReasoningLevel>>
     : [];
+  if (reasoningEffortsAreCapable(levels)) {
+    applyModelEffortPolicyToCatalogEntry(entry);
+    return;
+  }
   const out = [...levels];
   // max is a real native rung on the 5.6 family — always restored. ultra is advertised unless
   // the slug's pinned ladder (or its source's) stops short of it, as gpt-6-luna's does.
@@ -389,6 +364,10 @@ export function ensureUltraReasoningLevel(entry: RawEntry): void {
     ? entry.supported_reasoning_levels as Array<Partial<CodexReasoningLevel>>
     : [];
   if (levels.length === 0) return;
+  if (reasoningEffortsAreCapable(levels)) {
+    applyModelEffortPolicyToCatalogEntry(entry);
+    return;
+  }
   const wanted = ["max", "ultra"];
   for (const effort of wanted) {
     if (levels.some(level => level.effort === effort)) continue;

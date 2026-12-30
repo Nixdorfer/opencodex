@@ -1,6 +1,8 @@
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { applyEffortCap, applyPinnedEffort, effortCapAppliesTo, prepareEffortNormalization, stripEmptyLadderEffort, supportedLadderFor } from "../effort-policy";
+import { normalizeResponsesBodyReasoningPolicy } from "../../reasoning-effort-policy";
+import { resolveReasoningCapabilities } from "../../providers/reasoning-capabilities";
 import { collabSurface } from "./collaboration";
 import { mapRoutedResponsesReasoningEffort, normalizeConfiguredReasoningSummaryDelivery,
   stripDisabledReasoningSummaries, stripDisabledVerbosity, stripUnsupportedReasoningSummaryDelivery } from "../../adapters/openai-responses/reasoning";
@@ -38,6 +40,12 @@ export function createSteeringSettingsNormalizer(
       if (clamp && record(body.reasoning)) body.reasoning.effort = clamp;
       body = mapRoutedResponsesReasoningEffort(body, route.provider, route.modelId) as Frame;
       body.reasoning = stripEmptyLadderEffort(body.reasoning, supportedLadderFor(route));
+      const ladder = supportedLadderFor(route);
+      const capabilities = resolveReasoningCapabilities(route.provider, route.modelId);
+      if (ladder?.length !== 0 && capabilities.supportsReasoning !== false
+        && capabilities.supportsReasoningEffort !== false) {
+        normalizeResponsesBodyReasoningPolicy(body);
+      }
     }
     body = stripDisabledVerbosity(stripDisabledReasoningSummaries(
       normalizeConfiguredReasoningSummaryDelivery(stripUnsupportedReasoningSummaryDelivery(body, route.modelId), route.provider, route.modelId),

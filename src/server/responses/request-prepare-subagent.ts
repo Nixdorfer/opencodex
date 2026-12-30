@@ -19,6 +19,7 @@ import { resolvePolicyProfileId } from "../../routing/profile";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
 import type { PersistedUsageAttempt } from "../../usage/log";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
+import { noteTurnStateProvider } from "../turn-state-handles";
 import { failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
 import { beginRequestAttempt, finishRequestAttempt, markLocalRequestLogRefusal, noteAttemptSend, usageFromResponsesPayload, type RequestLogContext } from "../request-log";
 import { attributePhysicalAttempt } from "../request-log-failure-attribution";
@@ -285,6 +286,7 @@ export function enforcePostRecoveryEncryptedAndContinuationGuards(args: {
     markLinkTurnMissing(logCtx);
     const code = "previous_response_not_found";
     logCtx.provider = route.providerName;
+    noteTurnStateProvider(route.providerName);
     logCtx.model = route.modelId;
     logCtx.errorCode = code;
     if (recoveryAttempts) (logCtx.attempts ??= []).push(...recoveryAttempts);

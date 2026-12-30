@@ -34,7 +34,7 @@ const USAGE = `Usage:
   ocx agent roles [status|set <role> <model> [--effort <level>]|suggest [--model <id>] [--apply]] [--json]
   ocx agent roles history [restore <batch> [--yes [--confirm-drift]]|remove <batch> --yes] [--json]
   ocx agent sidecar <status|web|vision> [--list] [--model <id|->]
-      [--backend web:<openai|anthropic|xai|gemini|exa|-> vision:<openai|anthropic|routed|->]
+      [--backend web:<openai|anthropic|xai|gemini|exa|deepseek|-> vision:<openai|anthropic|routed|->]
       [--reasoning <level>] [--max-descriptions <n> (vision)] [--enabled <on|off>]
       [--stream-routed-output <on|off> (web)] [--timeout-ms <1-2147483647> (vision)] [--json]
   ocx agent memory-models <show|set|clear> [options] [--json]

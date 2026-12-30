@@ -37,6 +37,7 @@ import {
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { CODEX_REASONING_LEVELS, codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { normalizeCatalogModelEffortPolicy } from "../../reasoning-effort-policy";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import {
@@ -273,7 +274,7 @@ function projectGatherResult(result: GatherFlightResult, options?: GatherRoutedM
     options.discoveryPolicySnapshots.length = 0;
     options.discoveryPolicySnapshots.push(...discoveryPolicySnapshots);
   }
-  return models;
+  return models.map(model => normalizeCatalogModelEffortPolicy(model));
 }
 
 /** Bound a custom row whose model id has pinned native Codex metadata, without changing stored configuration. */
@@ -811,9 +812,24 @@ async function gatherRoutedModelsUncached(
         : [];
     });
   }));
+  const preferredAliasSlugs = config.preferModelAliasIds === true
+    ? new Map(activeProviders.flatMap(({ name, provider }) => {
+      const providerModels = models.filter(model => model.provider === name);
+      const aliases = [...effectiveModelAliases(config, provider, providerModels.map(model => model.id), name)];
+      return aliases.flatMap(([id, { alias, source }]) => {
+        if (source !== "user") return [];
+        const matches = providerModels.filter(model => model.id === id);
+        return matches.length === 1
+          ? [[`${name}/${matches[0]!.id}`, `${provider.alias || name}/${alias}`] as const]
+          : [];
+      });
+    }))
+    : new Map<string, string>();
   return {
     models: models.map(model => {
+      const modelKey = `${model.provider}/${model.id}`;
       const displayName = aliasDisplayNames.get(`${model.provider}/${model.id}`);
+      const preferredAlias = model.provider === COMBO_NAMESPACE || model.alias ? undefined : preferredAliasSlugs.get(modelKey);
       // #1711: one stamping point for every row this gather produces — routed, combo, and custom
       // alike — because it is the only place that has both the finished list and the config the
       // quota rules need. A combo votes over its own targets; anything else votes over the single
@@ -823,7 +839,8 @@ async function gatherRoutedModelsUncached(
         : [{ provider: model.provider }];
       const inactive = quotaInactiveReason(config, targets);
       const named = displayName && !model.displayName ? copyReasoningHintSource(model, { ...model, displayName }) : model;
-      return inactive ? copyReasoningHintSource(named, { ...named, quotaInactiveReason: inactive }) : named;
+      const aliased = preferredAlias ? copyReasoningHintSource(named, { ...named, alias: preferredAlias }) : named;
+      return inactive ? copyReasoningHintSource(aliased, { ...aliased, quotaInactiveReason: inactive }) : aliased;
     }),
     comboOmissions: localOmissions,
     providerAuthOutcomes: localProviderAuthOutcomes,

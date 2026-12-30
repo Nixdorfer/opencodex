@@ -1,6 +1,7 @@
 import { enrichProviderFromRegistry } from "../../providers/derive";
 import { reasoningCapabilitiesFromConfig } from "../../providers/reasoning-capabilities";
 import { modelRecordValue } from "../../reasoning-effort";
+import { DEFAULT_MODEL_REASONING_EFFORT, normalizeModelReasoningLadder } from "../../reasoning-effort-policy";
 import { configuredReasoningSummarySupport } from "../../codex/catalog/model-hints";
 import type { CatalogModel } from "../../codex/catalog";
 import type { OcxConfig } from "../../types";
@@ -74,11 +75,13 @@ export function customRowExportMetadata(
     ?? knownReasoningSupport({ reasoningEfforts: effectiveReasoningEfforts, supportsReasoningSummaries,
       supportsThinkingToggle, supportsReasoningEffort });
   const reasoningEfforts = supportsReasoningEffort === false || supportsReasoning === false
-    ? (effectiveReasoningEfforts === undefined ? undefined : []) : effectiveReasoningEfforts;
-  const defaultReasoningEffort = declaredDefaultWithin(
-    reasoningEfforts,
-    supportsReasoningEffort === false || supportsReasoning === false ? undefined : defaultEffort(source, catalogRow, provider),
-  );
+    ? (effectiveReasoningEfforts === undefined ? undefined : []) : normalizeModelReasoningLadder(effectiveReasoningEfforts);
+  const defaultReasoningEffort = reasoningEfforts && reasoningEfforts.length > 0
+    ? DEFAULT_MODEL_REASONING_EFFORT
+    : declaredDefaultWithin(
+      reasoningEfforts,
+      supportsReasoningEffort === false || supportsReasoning === false ? undefined : defaultEffort(source, catalogRow, provider),
+    );
   return {
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(catalogRow?.maxInputTokens !== undefined ? { maxInputTokens: catalogRow.maxInputTokens } : {}),

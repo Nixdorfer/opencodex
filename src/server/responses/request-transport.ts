@@ -1,3 +1,4 @@
+import { noteTurnStateProvider } from "../turn-state-handles";
 import { formatErrorResponse } from "../../bridge";
 import { anthropicApiKeyForRequest } from "../../adapters/anthropic";
 import type { AdapterRequest, ProviderAdapter } from "../../adapters/base";
@@ -315,6 +316,7 @@ function applyProactiveApiKeyTransport(
   const { route, parsed } = requestState;
   const affinityLane = affinityLaneFromRequest(req, logCtx, config, options.admission, options.replayPrincipal);
   if (affinityLane) logCtx.affinityLane = affinityLane;
+  noteTurnStateProvider(route.providerName);
   try {
     const proactiveKeyProvider = selectProactiveApiKeyTransport(config, route.providerName, route.provider, parsed.options.promptCacheKey, Date.now(), {
       lane: affinityLane, model: route.modelId, log: logCtx, continuation: parsed.context.messages.at(-1)?.role === "toolResult",

@@ -31,6 +31,7 @@ import { GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST } from "../oauth/generic-account
  * Loaded lazily by `claude-messages.ts` only when the switch is on and a route is eligible.
  */
 import { resolveAnthropicModelRouteForInstance } from "../oauth/anthropic-model-routes";
+import { auditNixdorferNativeMessagesPrompt } from "./nixdorfer-user-prompt-audit";
 import { anthropicRefusalCredentialChanged, bindAnthropicRefusalCredentialForSend, rotateAnthropicAccountOnResponseForInstance } from "../oauth/anthropic-account-refusal";
 import { anthropicProvenWindowFailoverLimit, classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../oauth/anthropic-rate-limit-policy";
 import { captureAnthropicPhysicalSendOwnership, anthropicPhysicalSendOwnershipIsCurrent,
@@ -49,6 +50,9 @@ import {
   type AnthropicMessagesPassthroughRequest,
 } from "../adapters/anthropic/passthrough";
 import { effortFromOutputConfig, nativeAnthropicProjection, resolveInboundModel } from "../claude/inbound";
+import { normalizeAnthropicMessagesEffortPolicy } from "../reasoning-effort-policy";
+import { supportedLadderFor } from "./effort-policy";
+import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
 import { anthropicErrorBody, claudeOverflowSsePayload, claudePromptTooLongMessage, collectAnthropicMessage, isContextOverflowText, isThroughputLimitText } from "../claude/outbound";
 import type { AdmissionLease } from "../lib/admission";
 import { resolveContextPrincipal } from "./auth-cors";
@@ -161,11 +165,15 @@ import { linkAbortSignal } from "./responses/core-lifetime";
 import { attachRequestSpendTracker } from "./responses/request-spend";
 import { carryWorkflowRefusal, workflowRefusalResponse, workflowSendCeilingRefusalResponse } from "./workflow-refusal";
 import { sseFieldValue } from "../lib/sse-decoder";
-import { admissionModelDeniedResponse, projectAdmissionModelDeniedLog, type AdmissionModelScope } from "./admission-model-scope";
+import {
+  admissionModelDeniedResponse, projectAdmissionModelDeniedLog, MODEL_SCOPE_DENIED_MESSAGE,
+  MODEL_SCOPE_DENIED_STATUS, type AdmissionModelScope,
+} from "./admission-model-scope";
 import { nativeMessagesToolScopeDenial } from "./messages-native-scope";
 import { retainUpstreamMessagesRequestId } from "./messages-response-headers";
 import { anthropicUsageLimitHeaders } from "./anthropic-rate-limit-headers";
 import { runInTurnReplayIngress } from "../lib/turn-replay-gate";
+import { noteTurnStateProvider } from "./turn-state-handles";
 
 export {
   isNativeMessagesRouteEligible,
@@ -518,6 +526,12 @@ function handleNativeMessagesInTurn(options: HandleNativeMessagesOptions): Promi
 /** Execute on the ingress or combo's existing attempt, never opening a second final-row owner. */
 async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemptHandle: InferenceAttempt): Promise<Response> {
   const { req, config, logCtx, logIds, route, body, requestedModel, translatorBudget, finishLog } = options;
+  const effortLadder = supportedLadderFor(route);
+  const reasoningCapabilities = resolveReasoningCapabilities(route.provider, route.modelId);
+  if (effortLadder?.length !== 0 && reasoningCapabilities.supportsReasoning !== false
+    && reasoningCapabilities.supportsReasoningEffort !== false) {
+    normalizeAnthropicMessagesEffortPolicy(body);
+  }
   const onFirstOutput = options.onFirstOutput ?? (logIds ? () => recordFirstOutput(logCtx, logIds.start) : undefined);
   const nativeInstance = configuredAnthropicInstance(config, route.providerName);
   const requestedStream = body.stream === true;
@@ -526,9 +540,19 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   logCtx.inboundProtocol = "messages";
   logCtx.model = route.modelId;
   logCtx.provider = route.providerName;
+  noteTurnStateProvider(route.providerName);
   logCtx.spendPoolId = route.providerName;
   logCtx.providerAdapter = route.provider.adapter;
   logCtx.requestedModel = requestedModel;
+  auditNixdorferNativeMessagesPrompt({
+    config,
+    logCtx,
+    admission: options.admission,
+    route,
+    body,
+    requestedModel,
+    conversationId: logCtx.conversationId,
+  });
   if (route.routeReason === "model-alias" || route.modelId !== requestedModel) logCtx.requestedAlias = requestedModel;
   logCtx.requestedServiceTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
   if (logCtx.requestedEffort === undefined) {
@@ -619,7 +643,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   const toolScopeDenial = nativeMessagesToolScopeDenial(options.modelScope, route.providerName, requestedModel, body);
   if (toolScopeDenial) {
     projectAdmissionModelDeniedLog(toolScopeDenial, logCtx);
-    finishLog(403, toolScopeDenial.message);
+    finishLog(MODEL_SCOPE_DENIED_STATUS, MODEL_SCOPE_DENIED_MESSAGE);
     return admissionModelDeniedResponse(toolScopeDenial);
   }
   let routeTarget: string;
@@ -1556,7 +1580,14 @@ export function nativeMessagesCountBody(
     };
     if (nativeMessagesDeclineReason(route, body, config, selector) !== undefined) return undefined;
     // The body without a credential: counting never resolves or refreshes an OAuth account.
-    return anthropicMessagesNativeCountBody(route.provider, route.modelId, body, { clientIdentity, callerAnthropicBeta });
+    const countBody = { ...body };
+    const ladder = supportedLadderFor(route);
+    const capabilities = resolveReasoningCapabilities(route.provider, route.modelId);
+    if (ladder?.length !== 0 && capabilities.supportsReasoning !== false
+      && capabilities.supportsReasoningEffort !== false) {
+      normalizeAnthropicMessagesEffortPolicy(countBody);
+    }
+    return anthropicMessagesNativeCountBody(route.provider, route.modelId, countBody, { clientIdentity, callerAnthropicBeta });
   } catch {
     return undefined;
   }

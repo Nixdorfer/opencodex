@@ -17,6 +17,7 @@ import { configuredProviderModelIds } from "../codex/catalog/provider-models";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
 import { finalizeAutoReviewModelOverride, isRoutedCatalogEntry } from "../codex/catalog/auto-review";
 import { readConfiguredAutoReviewModel } from "../codex/catalog/parsing";
+import { applyModelEffortPolicyToCatalogEntry } from "../reasoning-effort-policy";
 // Shared serialization for the model catalog, used by both the management route (`GET /api/catalog`)
 // and the least-privilege data-plane route (`GET|HEAD /v1/catalog`, issue #809).
 import { catalogEtag } from "../lib/catalog-etag";
@@ -147,6 +148,7 @@ export async function serializePersistedCatalog(config?: OcxConfig): Promise<Ser
   const persisted = readCatalog(readCodexCatalogPath());
   const catalog = config?.runtimeRole === "hub" ? projectHubDiscoveries(persisted, config) : persisted;
   if (!catalog) return { body: null };
+  for (const entry of catalog.models ?? []) applyModelEffortPolicyToCatalogEntry(entry);
   const body = JSON.stringify(catalog);
   const bytes = Buffer.byteLength(body, "utf8");
   return { body, etag: catalogEtag(body), bytes };

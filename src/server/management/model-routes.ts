@@ -50,6 +50,9 @@ function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?:
     if (!isListableReasoningLevel(value) && !(allowPersistent && value === "persistent")) { rejected.push(value); continue; }
     if (!values.includes(value)) values.push(value);
   }
+  if (values.length > 0 && reasoningEffortsAreCapable(values)) {
+    return { values: [...MODEL_REASONING_EFFORTS] };
+  }
   if (rejected.length > 0) {
     return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra, or another level name the provider uses${allowPersistent ? ", persistent" : ""})` };
   }
@@ -67,10 +70,8 @@ function readDefaultReasoningEffort(raw: unknown, efforts: string[] | undefined)
   if (efforts === undefined || efforts.length === 0) {
     return { error: "defaultReasoningEffort requires a non-empty reasoningEfforts ladder" };
   }
-  if (!efforts.includes(raw)) {
-    return { error: `defaultReasoningEffort "${raw}" is not in the declared reasoningEfforts ladder` };
-  }
-  return { value: raw };
+  // Local policy: every reasoning-capable model defaults to high.
+  return { value: DEFAULT_MODEL_REASONING_EFFORT };
 }
 import type { CatalogModel } from "../../codex/catalog";
 import { configuredProviderRoster } from "../../codex/catalog/provider-models";
@@ -136,6 +137,7 @@ import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
 import { canonicalizeListedReasoningLevels, isListableReasoningLevel } from "../../reasoning-effort";
+import { DEFAULT_MODEL_REASONING_EFFORT, MODEL_REASONING_EFFORTS, reasoningEffortsAreCapable } from "../../reasoning-effort-policy";
 import { newReasoningLevelNotices } from "../new-reasoning-level";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
 import {

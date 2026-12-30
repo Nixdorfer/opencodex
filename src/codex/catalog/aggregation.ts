@@ -1,9 +1,13 @@
+import { readFileSync as readLocalExtraModels } from "node:fs";
+import { join as joinLocalExtraModels } from "node:path";
+import { getCodexHome } from "../paths";
 import { execFileSync } from "node:child_process";
 import { collapseAntigravityPublicModels } from "../../providers/antigravity-effort-families";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
+import { applyModelEffortPolicyToCatalogEntry } from "../../reasoning-effort-policy";
 import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
 import { clearModelCache, DEFAULT_MODEL_CACHE_TTL_MS, getFreshCached, getStaleCached, isModelsFetchCoolingDown, markModelsFetchFailure, setCached } from "../model-cache";
 import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
@@ -286,6 +290,24 @@ export function dedupeCatalogEntriesBySlug(models: RawEntry[]): RawEntry[] {
 
 /** Every slug this proxy writes into the Codex catalog must appear exactly once. */
 export function enforceCatalogSlugUniqueness(models: RawEntry[], warn: boolean): RawEntry[] {
+  const out = withLocalExtraModels(dedupeRoutedSlugs(models, warn));
+  for (const entry of out) applyModelEffortPolicyToCatalogEntry(entry);
+  return out;
+}
+
+/** OCX local patch: keep operator rows from CODEX_HOME/codex-gateway-models.json (e.g. direct/gpt-6.3-astra) in every written catalog. */
+function withLocalExtraModels(models: RawEntry[]): RawEntry[] {
+  let extra: RawEntry[];
+  try {
+    const parsed = JSON.parse(readLocalExtraModels(joinLocalExtraModels(getCodexHome(), "codex-gateway-models.json"), "utf8")) as { models?: unknown };
+    extra = (Array.isArray(parsed.models) ? parsed.models : []).filter((row): row is RawEntry =>
+      typeof row === "object" && row !== null && typeof (row as RawEntry).slug === "string" && ((row as RawEntry).slug as string).startsWith("direct/"));
+  } catch { return models; }
+  const slugs = new Set(extra.map(row => row.slug));
+  return [...models.filter(row => !slugs.has(row.slug)), ...extra];
+}
+
+function dedupeRoutedSlugs(models: RawEntry[], warn: boolean): RawEntry[] {
   const deduped = dedupeCatalogEntriesBySlug(models);
   if (deduped.length === models.length) return models;
   if (warn) {

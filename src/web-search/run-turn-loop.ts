@@ -37,6 +37,7 @@ import type { AuxiliaryModelSend } from "../lib/request-execution-budget";
 import { runXaiWebSearch } from "./xai-executor";
 import { runGeminiWebSearch } from "./gemini-executor";
 import { runExaWebSearch } from "./exa-executor";
+import { runDeepseekWebSearch } from "./deepseek-executor";
 import { formatWebSearchResults } from "./format-result";
 import { cloneProviderOpaqueToolCallMetadata } from "../responses/provider-opaque-metadata";
 import { redactSecretString } from "../lib/redact";
@@ -297,6 +298,10 @@ export async function* runTurnWebSearchLoop(
           return deps.exaApiKey
             ? await runExaWebSearch(query, deps.exaApiKey, plan.settings, signal)
             : { text: "", sources: [], error: "exa backend selected without an exaApiKey" };
+        case "deepseek":
+          return plan.deepseekSidecar
+            ? await runDeepseekWebSearch(query, plan.deepseekSidecar.providerName, plan.deepseekSidecar.provider, plan.settings, signal)
+            : { text: "", sources: [], error: "deepseek backend selected without a resolved DeepSeek provider" };
         default:
           return deps.forwardProvider
             ? await runWebSearch(query, plan.hostedTool, deps.forwardProvider, deps.forwardHeaders ?? new Headers(), plan.settings, signal, deps.recordSidecarOutcome, plan.forwardSidecar?.beforeDispatch)

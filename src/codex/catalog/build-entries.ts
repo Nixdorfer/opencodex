@@ -1,6 +1,7 @@
 import { isCodexControlPlaneModel } from "../control-plane-models";
 import { withCodexControlPlaneRows } from "./control-plane";
 import { CODEX_REASONING_LEVELS, type CodexReasoningLevel } from "../../reasoning-effort";
+import { applyModelEffortPolicyToCatalogEntry } from "../../reasoning-effort-policy";
 import { clearModelCache } from "../model-cache";
 import { routedSlug, slugEquivalenceKey } from "../../providers/slug-codec";
 import { COMBO_NAMESPACE } from "../../combos";
@@ -55,6 +56,28 @@ import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSl
 import { applyNativeUltraFastTier, nativeUltraFastTierEnabled } from "./native-ultrafast";
 import { applyNativePriority, retainedNativeSourcePriorities, type NativePrioritySource } from "./native-priority";
 import type { RoutedCatalogDefaults } from "../../config/schema/routed-catalog-defaults";
+import { compareProviderModelKeys } from "../../lib/provider-model-order";
+
+function applyProviderModelOrder(entries: RawEntry[]): void {
+  const visible = entries
+    .map((entry, index) => {
+      const slug = typeof entry.slug === "string" ? entry.slug : "";
+      const slash = slug.indexOf("/");
+      const provider = slash > 0 ? slug.slice(0, slash) : "native";
+      const ownedBy = typeof entry.owned_by === "string" ? entry.owned_by : undefined;
+      const displayName = typeof entry.display_name === "string" && entry.display_name.trim().length > 0
+        ? entry.display_name.trim() : slug;
+      return { entry, index, key: { provider, ownedBy, label: displayName } };
+    })
+    .filter(item => item.entry.visibility !== "hide" && !isCodexControlPlaneModel(item.entry.slug))
+    .sort((a, b) => compareProviderModelKeys(a.key, b.key) || a.index - b.index);
+  visible.forEach((item, index) => {
+    const entry = item.entry;
+    const natural = entry[SPAWN_PRIORITY_FIELD] ?? entry.priority ?? 9;
+    entry[SPAWN_PRIORITY_FIELD] = natural;
+    entry.priority = index;
+  });
+}
 
 export interface ObservedCatalogEntryBuildInput {
   readonly template: RawEntry | null;
@@ -319,11 +342,14 @@ export function buildCatalogEntriesFromObservedState({
       delete entry.prefer_websockets;
     }
   }
-  return applyMultiAgentMode(withCodexControlPlaneRows(out, template ? [template] : [], true, wsEnabled), multiAgentMode, multiAgentV2Enabled, {
+  const versioned = applyMultiAgentMode(withCodexControlPlaneRows(out, template ? [template] : [], true, wsEnabled), multiAgentMode, multiAgentV2Enabled, {
     keepNativeChatGptOnV1,
     preserveDefaultMultiAgentVersion: isReserveCatalogProjection,
     modelModes: multiAgentModeByModel,
   });
+  for (const entry of versioned) applyModelEffortPolicyToCatalogEntry(entry);
+    if (normalizeModelPickerOrder(modelPickerOrder).length === 0) applyProviderModelOrder(versioned);
+  return versioned;
 }
 
 export function resetCatalogRuntimeStateForTests(): void {
@@ -1028,6 +1054,9 @@ export function mergeCatalogEntriesFromObservedState({
   if (!applyRoutedModelPickerPreset(versionedEntries, modelPickerOrder, modelPickerOrderMode)) {
     applyFullModelPickerOrder(versionedEntries, modelPickerOrder);
   }
+    if (normalizeModelPickerOrder(modelPickerOrder).length === 0 && !modelPickerOrderMode) {
+      applyProviderModelOrder(versionedEntries);
+    }
   for (const entry of versionedEntries) {
     // Templates and account clones must not inherit the native row's overlay marker.
     delete entry.opencodex_native_display_name;
@@ -1049,6 +1078,7 @@ export function mergeCatalogEntriesFromObservedState({
     delete entry.opencodex_catalog_kind;
     entry.opencodex_catalog_kind = kind;
   }
+  for (const entry of versionedEntries) applyModelEffortPolicyToCatalogEntry(entry);
   return versionedEntries;
 }
 

@@ -408,7 +408,8 @@ export function planReasoningEffortDowngrade(args: {
   const effective = sanitizeLadder(modelLadderValue(args.provider.modelReasoningEfforts, args.modelId))
     ?? sanitizeLadder(args.provider.reasoningEfforts)
     ?? metadataEffortValues(args.provider, args.modelId);
-  const ladder = (effective ?? []).filter(effort => RANKED.includes(effort));
+  // Local policy: retries may only move between low and high.
+  const ladder = (effective ?? []).filter(effort => effort === "low" || effort === "high");
   if (ladder.length === 0) return undefined;
   const candidates = ladder
     .filter(effort => RANKED.indexOf(effort) < RANKED.indexOf(requested))

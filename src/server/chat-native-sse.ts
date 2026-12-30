@@ -1,4 +1,5 @@
 import { normalizeNativeChatContent } from "../adapters/openai-chat/native-content";
+import { isVeniceBackedProvider, scrubVeniceResponseFields } from "../adapters/openai-chat/provider-privacy";
 import type { OcxProviderConfig } from "../types";
 import { ownedChatErrorPayload, canonicalSseErrorBlock } from "../lib/client-error-body";
 import { legacyFailureVerdict, type FailureVerdictSink } from "../chat/failure-verdict";
@@ -106,14 +107,15 @@ export function normalizeChatChoiceErrors(value: Rec): Rec {
   }) };
 }
 
-function normalizedChunk(value: Rec, requestedModel: string): Rec {
-  return {
+function normalizedChunk(value: Rec, requestedModel: string, provider?: Pick<OcxProviderConfig, "adapter" | "authMode" | "baseUrl">): Rec {
+  const normalized: Rec = {
     ...value,
     id: typeof value.id === "string" ? value.id : `chatcmpl-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`,
     object: "chat.completion.chunk",
     created: typeof value.created === "number" ? value.created : Math.floor(Date.now() / 1000),
     model: requestedModel,
   };
+  return isVeniceBackedProvider(provider) ? scrubVeniceResponseFields(normalized) : normalized;
 }
 
 export function jsonCompletionSse(value: Rec, requestedModel: string, budget?: TranslatorBudget): string {
@@ -449,7 +451,7 @@ export function nativeChatSse(
       options.collectorSource?.retain(JSON.stringify(payload), chunk);
       relay(controller, (eventName === "error" ? "event: error\n" : "") + canonicalSseErrorBlock(payload));
     } else {
-      const normalized = normalizedChunk(chunk, options.requestedModel);
+      const normalized = normalizedChunk(chunk, options.requestedModel, options.provider);
       const choiceError = choices.some(choice => isRec(choice) && choice.error !== undefined && choice.error !== null);
       relay(controller, choiceError ? canonicalSseErrorBlock(normalizeChatChoiceErrors(normalized))
         : replaceSseDataPayload(block, JSON.stringify(normalized)) + delimiter);

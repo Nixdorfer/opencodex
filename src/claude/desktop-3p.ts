@@ -472,6 +472,10 @@ export function generateDesktop3pConfig(
   options: Desktop3pModelOptions = {},
 ): object {
   const base = {
+    // OCX: 3p local projects coordinator: expose the 3p Projects coordinator/thread gates to gateway users.
+    projectsEnabled: true,
+    projectCoordinatorEnabled: true,
+    desktopHome: "standard",
     inferenceProvider: "gateway",
     inferenceCredentialKind: "static",
     inferenceGatewayBaseUrl: typeof portOrOrigin === "number" ? `http://127.0.0.1:${portOrOrigin}` : portOrOrigin,

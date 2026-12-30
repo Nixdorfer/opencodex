@@ -68,8 +68,10 @@ import type { AuxiliaryModelSend } from "../lib/request-execution-budget";
 import { runXaiWebSearch, validateXaiSearchOptions } from "./xai-executor";
 import { runGeminiWebSearch } from "./gemini-executor";
 import { runExaWebSearch } from "./exa-executor";
+import { runDeepseekWebSearch } from "./deepseek-executor";
 import {
   findAnthropicSidecarProvider,
+  findDeepseekSidecarProvider,
   findGeminiSidecarProvider,
   findXaiSidecarProvider,
   resolveSidecarBackend,
@@ -234,6 +236,7 @@ interface PassthroughWebSearchBridgeAuth {
   xai?: { providerName: string; provider: OcxProviderConfig };
   gemini?: { providerName: string; provider: OcxProviderConfig };
   exaApiKey?: string;
+  deepseek?: { providerName: string; provider: OcxProviderConfig };
 }
 
 /**
@@ -269,6 +272,10 @@ export function resolvePassthroughWebSearchBridgeAuth(
     case "exa": {
       const exaApiKey = config.webSearchSidecar?.exaApiKey;
       return typeof exaApiKey === "string" && exaApiKey.length > 0 ? { exaApiKey } : {};
+    }
+    case "deepseek": {
+      const deepseek = findDeepseekSidecarProvider(config);
+      return deepseek ? { deepseek } : {};
     }
     default:
       return {};
@@ -348,6 +355,7 @@ export function planPassthroughWebSearchBridge(
   if (backend === "xai" && auth?.xai) return { backend, maxSearches, timeoutMs };
   if (backend === "gemini" && auth?.gemini) return { backend, maxSearches, timeoutMs };
   if (backend === "exa" && auth?.exaApiKey) return { backend, maxSearches, timeoutMs };
+  if (backend === "deepseek" && auth?.deepseek) return { backend, maxSearches, timeoutMs };
   return undefined;
 }
 
@@ -845,6 +853,7 @@ const DEFAULT_BRIDGE_MODELS: Record<ProviderWebSearchBridgeBackend, string> = {
   xai: DEFAULT_XAI_BRIDGE_MODEL,
   gemini: DEFAULT_GEMINI_BRIDGE_MODEL,
   exa: DEFAULT_OPENAI_BRIDGE_MODEL,
+  deepseek: "deepseek-flash",
 };
 
 /**
@@ -995,6 +1004,13 @@ export function createPassthroughWebSearchBridgeExecutor(
           return { text: "", sources: [], error: "exa web-search bridge selected without an exaApiKey" };
         }
         return runExaWebSearch(query, exaApiKey, settings, querySignal);
+      }
+      case "deepseek": {
+        const deepseek = context.auth?.deepseek;
+        if (!deepseek) {
+          return { text: "", sources: [], error: "deepseek web-search bridge selected without a DeepSeek provider key" };
+        }
+        return runDeepseekWebSearch(query, deepseek.providerName, deepseek.provider, settings, querySignal);
       }
     }
   }, signal);

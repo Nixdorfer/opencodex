@@ -36,6 +36,7 @@ import { attachNestedSelectors } from "../../clients/config-export/nested-select
 import { resolveExportReasoningAxes } from "../../clients/config-export/reasoning-metadata";
 import { providerContextCap } from "../../providers/context-cap";
 import { isVisionReasoningEffort, keepReasoningLevels, modelRecordValue } from "../../reasoning-effort";
+import { DEFAULT_MODEL_REASONING_EFFORT, normalizeModelReasoningLadder } from "../../reasoning-effort-policy";
 import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import type { OcxConfig } from "../../types";
 import { enrichProviderFromRegistry } from "../../providers/derive";
@@ -194,7 +195,10 @@ function catalogLadder(ladders: CatalogLadderLookup | undefined, providerName: s
   return ladders ? ladders.get(slug) : catalogModelEfforts([slug]).get(slug);
 }
 
-export function effectiveModelReasoningEfforts(config: OcxConfig, providerName: string, modelId: string, declaredEfforts?: string[], catalogLadders?: CatalogLadderLookup): string[] | undefined {
+function effectiveModelReasoningEffortsRaw(config: OcxConfig, providerName: string, modelId: string, declaredEfforts?: string[], catalogLadders?: CatalogLadderLookup): string[] | undefined {
+  // An empty array is a declaration, not an absence: the operator stored "this model has no
+  // reasoning rungs", and falling through to the inherited ladder here would report a ladder the
+  // row does not have and hand it back to the editor on the next refresh.
   if (Array.isArray(declaredEfforts)) return declaredEfforts;
   const provider = config.providers[providerName];
   if (provider) {
@@ -218,7 +222,13 @@ export function effectiveModelReasoningEfforts(config: OcxConfig, providerName: 
   return undefined;
 }
 
+export function effectiveModelReasoningEfforts(config: OcxConfig, providerName: string, modelId: string, declaredEfforts?: string[], catalogLadders?: CatalogLadderLookup): string[] | undefined {
+  return normalizeModelReasoningLadder(effectiveModelReasoningEffortsRaw(config, providerName, modelId, declaredEfforts, catalogLadders));
+}
+
 export function effectiveModelDefaultReasoningEffort(config: OcxConfig, providerName: string, modelId: string, declaredDefault?: string, efforts?: string[]): string | undefined {
+  const effectiveEfforts = normalizeModelReasoningLadder(efforts ?? effectiveModelReasoningEfforts(config, providerName, modelId));
+  if (effectiveEfforts && effectiveEfforts.length > 0) return DEFAULT_MODEL_REASONING_EFFORT;
   if (declaredDefault) return declaredDefault;
   const provider = config.providers[providerName];
   if (provider) {
@@ -497,9 +507,9 @@ export async function listManagementModelRows(
       // back to the row". A default outside the effective ladder is dropped for the same
       // reason the settings route rejects one: the proxy would never send it.
       exportMetadata: {
-        ...(m.defaultReasoningEffort !== undefined
-          && (reasoningEfforts === undefined || reasoningEfforts.includes(m.defaultReasoningEffort))
-          ? { defaultReasoningEffort: m.defaultReasoningEffort }
+        ...(defaultReasoningEffort !== undefined
+          && (reasoningEfforts === undefined || reasoningEfforts.includes(defaultReasoningEffort))
+          ? { defaultReasoningEffort }
           : {}),
       },
     };
@@ -539,6 +549,19 @@ export async function listManagementModelRows(
     }
   };
   return rows.map(row => {
+    const policyEfforts = row.supportsReasoningEffort === false || row.supportsReasoning === false
+      ? row.reasoningEfforts
+      : normalizeModelReasoningLadder(row.reasoningEfforts);
+    const policyDefault = policyEfforts && policyEfforts.length > 0
+      ? DEFAULT_MODEL_REASONING_EFFORT
+      : row.defaultReasoningEffort;
+    const exportMetadata = row.exportMetadata
+      ? {
+        ...row.exportMetadata,
+        ...(policyEfforts !== undefined ? { reasoningEfforts: [...policyEfforts] } : {}),
+        ...(policyEfforts && policyEfforts.length > 0 ? { defaultReasoningEffort: DEFAULT_MODEL_REASONING_EFFORT } : {}),
+      }
+      : undefined;
     const pending = initialModelSelectionPending(config.providers[row.provider]);
     const modelCosts = Object.hasOwn(config.providers, row.provider)
       ? config.providers[row.provider]?.modelCosts : undefined;
@@ -560,6 +583,9 @@ export async function listManagementModelRows(
     const price = row.provider !== "combo" ? modelRowPrice(row.provider, priceId) : undefined;
     return {
       ...row,
+      ...(policyEfforts !== undefined ? { reasoningEfforts: policyEfforts } : {}),
+      ...(policyDefault !== undefined ? { defaultReasoningEffort: policyDefault } : {}),
+      ...(exportMetadata !== undefined ? { exportMetadata } : {}),
       ...(crossesProvider(row) ? { compactionRecoveryRedirected: true as const } : {}),
       // One shared definition with the request path: the GUI must not re-derive consumer
       // status from declared-vs-advertised modalities (see the field doc above).

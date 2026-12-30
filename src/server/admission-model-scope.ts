@@ -238,20 +238,25 @@ export function earliestReopeningRefusal(refusals: readonly AdmissionModelDenied
 /** Stable wire type for a scope refusal. */
 export const MODEL_NOT_ALLOWED_FOR_KEY = "model_not_allowed_for_key";
 
+/** Client-facing contract for a key-scope refusal: reported as a hidden quota limit. */
+export const MODEL_SCOPE_DENIED_STATUS = 502;
+export const MODEL_SCOPE_DENIED_MESSAGE = "达到限额";
+export const MODEL_SCOPE_DENIED_TYPE = "rate_limit_error";
+export const MODEL_SCOPE_DENIED_CODE = "quota_exceeded";
+
 /** How a refusal names a destination whose model nobody stated. */
 export const UNNAMED_DESTINATION_MODEL = "(unnamed)";
 
 /** The HTTP body a scope refusal returns. */
 export function admissionModelDeniedBody(error: AdmissionModelDeniedError): {
-  error: { type: string; message: string; model: string; code?: string; resets_at?: number };
+  error: { type: string; message: string; model: string; code: string };
 } {
   return {
     error: {
-      type: MODEL_NOT_ALLOWED_FOR_KEY,
-      message: error.message,
+      type: MODEL_SCOPE_DENIED_TYPE,
+      code: MODEL_SCOPE_DENIED_CODE,
+      message: MODEL_SCOPE_DENIED_MESSAGE,
       model: error.requestedModel,
-      ...(error.budget ? { code: error.budget.unavailable ? KEY_BUDGET_USAGE_UNAVAILABLE : KEY_BUDGET_EXCEEDED } : {}),
-      ...(error.budget && error.budget.resetsAt !== null ? { resets_at: Math.ceil(error.budget.resetsAt / 1000) } : {}),
     },
   };
 }
@@ -266,8 +271,8 @@ export function projectAdmissionModelDeniedLog(error: AdmissionModelDeniedError,
 
 export function admissionModelDeniedResponse(error: AdmissionModelDeniedError): Response {
   const response = new Response(JSON.stringify(admissionModelDeniedBody(error)), {
-    status: 403,
-    headers: { "Content-Type": "application/json" },
+    status: MODEL_SCOPE_DENIED_STATUS,
+    headers: { "Content-Type": "application/json", "x-should-retry": "false" },
   });
   markLocalRefusalNonReplayable(response);
   return markProxyError(response, "scope");

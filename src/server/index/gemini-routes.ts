@@ -3,7 +3,10 @@ import { matchingDeniedModel, ModelDeniedError, projectModelDeniedLog } from "..
 import { clientFacingModelLabel, clientFacingModelText } from "../../lib/error-destination";
 import { usageClientLogContext } from "../../usage/client";
 import { admissionFields, isAllowedRequestOrigin, resolveApiAuth, resolveResponsesApiAuth, withCors } from "../auth-cors";
-import { AdmissionModelDeniedError, projectAdmissionModelDeniedLog, routeAllowedByScope } from "../admission-model-scope";
+import {
+  AdmissionModelDeniedError, projectAdmissionModelDeniedLog, routeAllowedByScope,
+  MODEL_SCOPE_DENIED_MESSAGE, MODEL_SCOPE_DENIED_STATUS,
+} from "../admission-model-scope";
 import { SIDECAR_INTERNAL_CAPABILITY_HEADER } from "../advisor-admission-scope";
 import { withCallerSessionIdentity } from "../caller-session-identity";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
@@ -123,7 +126,7 @@ async function handleGeminiRoute(route: GeminiNativeRoute, original: Request, ur
         result = geminiError(403, nativeInnerErrorMessage(403));
       } else if (!routeAllowedByScope(advisorAdmissionPolicy.modelScope, native.route)) {
         projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(modelLabel, native.route, advisorAdmissionPolicy.modelScope), logCtx);
-        result = geminiError(403, nativeInnerErrorMessage(403));
+        result = geminiError(MODEL_SCOPE_DENIED_STATUS, MODEL_SCOPE_DENIED_MESSAGE);
       } else {
         logCtx.model = native.route.modelId;
         logCtx.provider = native.route.providerName;

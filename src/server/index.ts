@@ -1,4 +1,5 @@
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
+import { isClaudeMessageThreadPath } from "../claude/message-threads";
 import { automaticCodexWriteSkip } from "../codex/change-record";
 import { scheduleDesktopCompatibilityStartup } from "./index/desktop-compatibility-startup";
 import { AuxiliaryListenerBindError } from "./ports";
@@ -401,7 +402,8 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
       return req.method === "POST" || req.headers.get("upgrade")?.toLowerCase() === "websocket";
     }
     if (path === "/v1/responses/compact" || path === "/v1/embeddings") return req.method === "POST";
-    if (path === "/v1/messages" || path === "/v1/chat/completions") return req.method === "POST";
+    if (path === "/v1/messages" || path === "/v1/chat/completions"
+        || isClaudeMessageThreadPath(path)) return req.method === "POST";
     if (path === "/v1/messages/count_tokens") return req.method === "POST";
     if (path === "/v1/audio/transcriptions") return req.method === "POST";
     if (path === "/v1/audio/transcriptions/stream") return req.headers.get("upgrade")?.toLowerCase() === "websocket";

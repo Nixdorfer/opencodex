@@ -5,6 +5,7 @@ import {
   type ConnectionReplayScope,
 } from "../../responses/state/connection-scope";
 import type { DataPlaneAdmission } from "../auth-cors";
+import { normalizeModelReasoningEffort } from "../../reasoning-effort-policy";
 
 const DECLARED_REASONING_EFFORTS: ReadonlySet<string> = new Set([
   "none",
@@ -68,7 +69,7 @@ function validResponseId(value: unknown): string | undefined {
 export function normalizeConfigurationUpdateEffort(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const normalized = raw.trim().toLowerCase();
-  return DECLARED_REASONING_EFFORTS.has(normalized) ? normalized : undefined;
+  return DECLARED_REASONING_EFFORTS.has(normalized) ? normalizeModelReasoningEffort(normalized) : undefined;
 }
 
 /**

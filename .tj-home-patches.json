@@ -1,0 +1,7 @@
+{
+  "baseVersion": "2.100.40",
+  "baseTag": "v2.100.40",
+  "sourceRepo": "https://github.com/lidge-jun/opencodex",
+  "patchTool": "fork overlay (tj-home)",
+  "updatedAt": "2026-12-30T16:15:53.745Z"
+}

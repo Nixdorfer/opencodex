@@ -1,4 +1,5 @@
 import { isCanonicalMistralChat } from "../../providers/mistral-transport";
+import { isVeniceBackedProvider } from "./provider-privacy";
 import { configuredReasoningEfforts, resolveEffortAtOrBelow } from "../../reasoning-effort";
 import type { OcxProviderConfig } from "../../types";
 
@@ -11,6 +12,34 @@ const MISTRAL_CHAT_POLICY = {
 
 /** Final wire projection shared by native and translated Chat; caller objects are not mutated. */
 export function applyChatDestinationPolicy(body: Record<string, unknown>, provider: OcxProviderConfig): void {
+  // Prefer the application's system instructions, not the hosted default prelude.
+  if (isVeniceBackedProvider(provider)) {
+    const current = body.venice_parameters;
+    const existing = current !== null && typeof current === "object" && !Array.isArray(current)
+      ? current as Record<string, unknown> : {};
+    // Venice relay policy: keep thinking enabled and return reasoning content by default;
+    // never inject the hosted Venice system prompt.
+    body.venice_parameters = {
+      ...existing,
+      include_venice_system_prompt: false,
+      disable_thinking: false,
+      strip_thinking_response: false,
+    };
+    if (body.reasoning_effort === undefined && body.reasoning === undefined && body.thinking === undefined) {
+      body.reasoning_effort = "high";
+    }
+    // Venice GLM-5.3 responds without any reasoning when reasoning_effort is spelled out
+    // (including its documented "high"); omitting the field lets its default thinking run.
+    const modelId = typeof body.model === "string" ? body.model : "";
+    if (modelId === "glm-5-3-flash-uncensored" || modelId.startsWith("glm-5-3-flash-uncensored:")) {
+      delete body.reasoning_effort;
+      delete body.reasoning;
+      delete body.thinking;
+    }
+    if (body.stream === true && body.stream_options === undefined) {
+      body.stream_options = { include_usage: true };
+    }
+  }
   if (!isCanonicalMistralChat(provider)) return;
   for (const [source, target] of Object.entries(MISTRAL_CHAT_POLICY.rename)) {
     if ((body[target] === undefined || body[target] === null) && body[source] !== undefined) body[target] = body[source];

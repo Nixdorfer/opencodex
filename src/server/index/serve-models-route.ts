@@ -49,6 +49,8 @@ import {
   grokEffortFields,
   modelCapabilityFields,
 } from "../models-capabilities";
+import { configuredRoutedModelLabel } from "../../codex/catalog/model-hints";
+import { compareModelNames, compareProviderModelKeys } from "../../lib/provider-model-order";
 
 export async function serveDiscoveredModels(
   req: Request,
@@ -182,11 +184,33 @@ export async function serveDiscoveredModels(
   }
   if (url.searchParams.has("client_version")) {
     const { buildCodexModelList } = await import("../codex-model-list");
-    return jsonResponse(buildCodexModelList({
+      const list = buildCodexModelList({
       config, nativeSlugs, availableAccountNativeSlugs, accountNativeSlugs,
       accountNativeSlugsBySelector, goOrdered, exactComboSlugs, accountSelectors,
       suppressedBareNativeSlugs, disabledModels, roster: { snapshot: modelEntitlements, accountTargets },
-    }), 200, req, policy);
+      });
+      if (Array.isArray(list.models)) {
+        const entrySort = (entry: unknown) => {
+          const rec = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
+          const slug = typeof rec.slug === "string" ? rec.slug : typeof rec.id === "string" ? rec.id : "";
+          const slash = slug.indexOf("/");
+          return {
+            slug,
+            key: {
+              provider: slash > 0 ? slug.slice(0, slash) : "native",
+              ownedBy: typeof rec.owned_by === "string" ? rec.owned_by : undefined,
+              label: typeof rec.display_name === "string" ? rec.display_name : slug,
+            },
+          };
+        };
+        const sortedModels = [...list.models].sort((a, b) => {
+          const left = entrySort(a);
+          const right = entrySort(b);
+          return compareProviderModelKeys(left.key, right.key) || compareModelNames(left.slug, right.slug);
+        });
+        return jsonResponse({ ...list, models: sortedModels }, 200, req, policy);
+      }
+      return jsonResponse(list, 200, req, policy);
   }
   const nativeLimits = nativeContextLimits(config);
   const nativeContextInput = (metadataId: string) => {
@@ -273,7 +297,7 @@ export async function serveDiscoveredModels(
   // One synchronous view per provider for this projection, including empty collision results.
   // Keep it request-local so later config or discovery changes cannot reuse stale aliases.
   const aliasViews = new Map<string, ReturnType<typeof effectiveModelAliases>>();
-  const routedRows = uniqueCatalogModelsForRawPublicList(goOrdered)
+    const routedRowGroups = uniqueCatalogModelsForRawPublicList(goOrdered)
     .filter(m => listAllows(m.provider, m.id))
     .map(m => {
     // Same rule as the anthropic branch: with the global fast switch on, a client
@@ -289,9 +313,16 @@ export async function serveDiscoveredModels(
       aliasViews.set(m.provider, aliases);
     }
     const effective = aliases?.get(m.id);
-    const effectiveId = !isCombo && !fastModelId && effective
+    // Manual modelAliases entries are provider-qualified public ids for aliased deployments,
+    // hiding the internal upstream model id and vendor ownership from the public catalog.
+    const qualifiedUserAlias = !isCombo && !fastModelId && effective?.source === "user"
+      && config.preferModelAliasIds === true
+      ? `${m.provider}/${effective.alias}`
+      : undefined;
+    const effectiveId = qualifiedUserAlias ?? (!isCombo && !fastModelId && effective
       ? promoteAliasId(m.provider, m.id, effective.alias, catalogRowFastEligible(m)) ?? publicId
-      : publicId;
+      : publicId);
+    const hideAliasProvenance = qualifiedUserAlias !== undefined;
     const row = {
       id: effectiveId,
       object: "model",
@@ -301,10 +332,10 @@ export async function serveDiscoveredModels(
       // adapter rather than the internal catalog authority marker.
       owned_by: isCombo ? "openai" : (m.owned_by ?? m.provider),
       ...(isCombo ? { is_combo: true } : {}),
-      ...(effective ? { alias_of: `${provider?.alias || m.provider}/${effective.alias}` } : {}),
+      ...(effective && !hideAliasProvenance ? { alias_of: `${provider?.alias || m.provider}/${effective.alias}` } : {}),
       // When preferModelAliasIds promotes the alias to `id`, retain the original
       // provider/nativeId so clients that need the upstream identity can read it.
-      ...(effectiveId !== publicId ? { native_id: publicId } : {}),
+      ...(effectiveId !== publicId && !hideAliasProvenance ? { native_id: publicId } : {}),
       ...grokEffortFields(m.reasoningEfforts ?? [], m.defaultReasoningEffort),
       ...modelCapabilityFields({
         supportsReasoning: m.supportsReasoning, supportsReasoningEffort: m.supportsReasoningEffort,
@@ -316,7 +347,7 @@ export async function serveDiscoveredModels(
         inputModalities: m.inputModalities,
       }),
     };
-    return expandCursorEffortRow(row, m.reasoningEfforts, config, {
+      const rows = expandCursorEffortRow(row, m.reasoningEfforts, config, {
       knownIds: effortRowKnownIds,
       table: cursorEffortTable,
       supportsReasoning: (m.reasoningEfforts ?? []).length > 0,
@@ -326,15 +357,37 @@ export async function serveDiscoveredModels(
       config,
       effortRowKnownIds,
     ));
+      return {
+        key: {
+          provider: m.provider,
+          ownedBy: isCombo ? "openai" : (m.owned_by ?? m.provider),
+          label: configuredRoutedModelLabel(config, m.provider, m.id) ?? effectiveId,
+        },
+        rows,
+      };
   });
+    type RowSortKey = { provider?: string; ownedBy?: string; label?: string };
+    const rowSort = new Map<object, { key: RowSortKey; order: number }>();
+    let rowGroupOrder = 0;
+    const tagRows = <T extends object>(rows: T[], key: RowSortKey): T[] => {
+      const order = rowGroupOrder++;
+      for (const row of rows) rowSort.set(row, { key, order });
+      return rows;
+    };
   const data = [
     ...visibleNatives
       .filter(id => listAllows(OPENAI_CODEX_PROVIDER_ID, id))
-      .flatMap(id => expandedNativeModelRow(id)),
+        .flatMap(id => tagRows(expandedNativeModelRow(id), { provider: OPENAI_CODEX_PROVIDER_ID, ownedBy: "openai", label: id })),
     ...visibleAccountNatives
       .filter(({ metadataId }) => listAllows(OPENAI_CODEX_PROVIDER_ID, metadataId))
-      .flatMap(({ id, metadataId, policyId }) => expandedNativeModelRow(id, metadataId, policyId)),
-    ...routedRows.flat(),
+        .flatMap(({ id, metadataId, policyId }) => tagRows(expandedNativeModelRow(id, metadataId, policyId), { provider: OPENAI_CODEX_PROVIDER_ID, ownedBy: "openai", label: id })),
+      ...routedRowGroups.flatMap(({ key, rows }) => tagRows(rows, key)),
   ];
-  return jsonResponse({ object: "list", data }, 200, req, policy);
+    const sortedData = [...data].sort((a, b) => {
+      const left = rowSort.get(a as object);
+      const right = rowSort.get(b as object);
+      if (!left || !right) return 0;
+      return compareProviderModelKeys(left.key, right.key) || left.order - right.order;
+    });
+    return jsonResponse({ object: "list", data: sortedData }, 200, req, policy);
 }

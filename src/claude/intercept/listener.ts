@@ -1,3 +1,5 @@
+import { messageThreadUnsupportedResponse } from "../message-threads";
+let notedThreadFallback = false;
 import type { Server, ServerWebSocket } from "bun";
 import { JsonContainerCounter, jsonContainerLimitMessage } from "../../lib/json-container-count";
 import { anthropicErrorResponse } from "../outbound";
@@ -208,6 +210,15 @@ export function startClaudeInterceptListener<T = undefined>(options: ClaudeInter
         }
       } else {
         native = options.route?.(req) === "relay-native";
+      }
+      // OCX: scoped thread URL fallback. A delta alone cannot rebuild earlier messages or tools.
+      if (req.method === "POST" && /^\/v1\/messages\/threads\/[a-zA-Z0-9_-]+\/messages\/?$/.test(url.pathname)
+          && !native) {
+        if (!notedThreadFallback) {
+          notedThreadFallback = true;
+          console.log("[claude-intercept] thread URL: requesting full context");
+        }
+        return messageThreadUnsupportedResponse();
       }
       if (!native && intercepted) {
         const rewritten = rewriteInterceptedRequest(activeReq, loopbackOrigin);

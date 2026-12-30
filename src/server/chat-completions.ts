@@ -100,6 +100,7 @@ import {
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
   AdmissionModelDeniedError,
   MODEL_NOT_ALLOWED_FOR_KEY,
+  MODEL_SCOPE_DENIED_CODE, MODEL_SCOPE_DENIED_STATUS, MODEL_SCOPE_DENIED_TYPE,
   assertRouteAllowedByScope,
   resolveAdmissionModelScope,
 } from "./admission-model-scope";
@@ -128,6 +129,7 @@ import { parseSyntheticRowId } from "./fast-row";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers";
 import { CODEX_RESERVE_HELPER_UNSUPPORTED_MESSAGE, isCodexReserveHelperUnsupported } from "../codex/loopback-target";
 import { applyDroidReasoningDefault, droidReasoningDefault, DROID_DEFAULT_EFFORT_HEADER } from "./droid-reasoning-default";
+import { noteTurnStateProvider } from "./turn-state-handles";
 
 type Rec = Record<string, unknown>;
 
@@ -349,6 +351,7 @@ async function handleChatCompletionsWithBudget(
     logCtx.requestedModel = requestedModel;
     if (route.routeReason === "model-alias" || route.modelId !== requestedModel && requestedModel.includes("/")) logCtx.requestedAlias = requestedModel;
     logCtx.provider = route.providerName;
+    noteTurnStateProvider(route.providerName);
     logCtx.routeDecision = route.routeDecision;
     settledRoute = route;
     routeMayChangeCredentialDomain = route.combo !== undefined || route.routeKind === "policy"
@@ -401,7 +404,7 @@ async function handleChatCompletionsWithBudget(
     if (err instanceof AdmissionModelDeniedError) {
       logCtx.requestedModel = requestedModel;
       projectAdmissionModelDeniedLog(err, logCtx);
-      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, MODEL_SCOPE_DENIED_STATUS, { closeReason: "non_stream" });
       return admissionModelDeniedResponse(err);
     }
     if (err instanceof ModelDeniedError) {
@@ -806,6 +809,10 @@ async function handleChatCompletionsWithBudget(
     } else if (proxyModelDenied) {
       classified.code = MODEL_DENIED;
       classified.type = MODEL_DENIED;
+    } else if (upstream.status === MODEL_SCOPE_DENIED_STATUS && isProxyError(upstream)
+      && upstreamCode === MODEL_SCOPE_DENIED_CODE) {
+      classified.code = MODEL_SCOPE_DENIED_CODE;
+      classified.type = MODEL_SCOPE_DENIED_TYPE;
     } else if (upstreamCode === "model_not_found") {
       // Structured model_not_found must win over classifyError's generic remaps.
       classified.code = "model_not_found";

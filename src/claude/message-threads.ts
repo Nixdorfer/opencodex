@@ -1,5 +1,9 @@
 export const MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE = "thread_unsupported_request";
 
+export function isClaudeMessageThreadPath(pathname: string): boolean {
+  return /^\/v1\/messages\/threads\/[a-zA-Z0-9_-]+\/messages\/?$/.test(pathname);
+}
+
 export function carriesMessageThread(body: unknown): boolean {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return false;
   const thread = (body as Record<string, unknown>).thread;

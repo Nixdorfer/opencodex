@@ -8,9 +8,10 @@ import type { OcxConfig, OcxProviderConfig, OcxWebSearchSidecarConfig } from "..
 import { resolveSidecarAuth, resolveAnthropicHelperInstance } from "../sidecar/auth";
 import { getAccountSet } from "../oauth/store";
 import type { XaiSearchOptions } from "./xai-executor";
+import { deepseekSidecarApiKey } from "./deepseek-executor";
 
 /** Every backend id the config union admits. New ids are explicit-only and inert until their executor ships. */
-export type WebSearchBackendId = "openai" | "anthropic" | "xai" | "gemini" | "exa";
+export type WebSearchBackendId = "openai" | "anthropic" | "xai" | "gemini" | "exa" | "deepseek";
 
 /**
  * Precedence: explicit config wins; unset defaults to "openai" (ChatGPT forward path). The
@@ -27,7 +28,7 @@ export type WebSearchBackendId = "openai" | "anthropic" | "xai" | "gemini" | "ex
 export function resolveSidecarBackend(
   explicit: WebSearchBackendId | undefined,
 ): WebSearchBackendId {
-  if (explicit === "anthropic" || explicit === "xai" || explicit === "gemini" || explicit === "exa") return explicit;
+  if (explicit === "anthropic" || explicit === "xai" || explicit === "gemini" || explicit === "exa" || explicit === "deepseek") return explicit;
   return "openai";
 }
 
@@ -84,6 +85,15 @@ export function findGeminiSidecarProvider(config: OcxConfig): { providerName: st
   const projectId = (active.credential as { projectId?: string } | undefined)?.projectId;
   if (!projectId) return undefined;
   return { providerName: "google-antigravity", provider };
+}
+
+/** First usable DeepSeek provider: enabled key-auth row carrying a stored API key. */
+export function findDeepseekSidecarProvider(config: OcxConfig): { providerName: string; provider: OcxProviderConfig } | undefined {
+  const provider = config.providers["deepseek"];
+  if (!provider || provider.disabled === true) return undefined;
+  if (provider.authMode === "oauth" || provider.authMode === "forward") return undefined;
+  if (!deepseekSidecarApiKey(provider)) return undefined;
+  return { providerName: "deepseek", provider };
 }
 
 /** Lift the persisted xSearch config block into executor options (absent block = web_search only). */

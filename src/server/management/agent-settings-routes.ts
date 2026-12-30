@@ -21,6 +21,7 @@ import { prepareCodexHome } from "../../codex/prepared-home";
 import { codexHomeIsAbsent } from "../../codex/codex-home-owner";
 import type { CatalogModel } from "../../codex/catalog";
 import { catalogModelSlug, filterCatalogVisibleModels, invalidateCodexModelsCache, nativeContextLimits, nativeModelRows, uniqueCatalogModelsForPublicList } from "../../codex/catalog";
+import { DEFAULT_MODEL_REASONING_EFFORT, MODEL_REASONING_EFFORTS, normalizeModelReasoningEffort } from "../../reasoning-effort-policy";
 import { mergeModelPinnedEfforts, modelPinnedEffortsConfigError } from "../../config/provider-validation";
 import { MULTI_AGENT_SURFACE_ADVISORY_VERSION, multiAgentSurfaceAdvisory, resolveMultiAgentMode } from "../../config/multi-agent-surface";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
@@ -192,7 +193,6 @@ async function injectionModelOptions(config: OcxConfig, models: readonly Catalog
 }
 
 export async function injectionModelView(config: OcxConfig, routed: readonly CatalogModel[] | null) {
-  const { CODEX_REASONING_LEVELS } = await import("../../reasoning-effort");
   const available = await injectionModelOptions(config, routed ?? []);
   const picked = config.injectionModel;
   if (routed === null && picked && !available.some(option => option.namespaced === picked)) {
@@ -206,9 +206,9 @@ export async function injectionModelView(config: OcxConfig, routed: readonly Cat
     syncCodexSubagentDefaults: subagentDefaultSyncEffective(config),
     subagentAnyModel: config.subagentAnyModel === true,
     model: config.injectionModel ?? null,
-    effort: config.injectionEffort ?? null,
+    effort: config.injectionEffort ? normalizeModelReasoningEffort(config.injectionEffort) : DEFAULT_MODEL_REASONING_EFFORT,
     prompt: config.injectionPrompt ?? null,
-    efforts: CODEX_REASONING_LEVELS.map(l => l.effort),
+    efforts: [...MODEL_REASONING_EFFORTS],
     available,
   };
 }
@@ -369,7 +369,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     if ("effort" in body) {
       if (body.effort === null || body.effort === "") nextEffort = undefined;
       else if (typeof body.effort === "string" && isCodexReasoningEffort(body.effort)) {
-        nextEffort = body.effort;
+        nextEffort = normalizeModelReasoningEffort(body.effort);
       } else {
         return jsonResponse({ error: `unknown reasoning effort "${String(body.effort)}"` }, 400);
       }
@@ -429,12 +429,11 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
   }
 
   if (url.pathname === "/api/effort-caps" && req.method === "GET") {
-    const { CODEX_REASONING_LEVELS } = await import("../../reasoning-effort");
     return jsonResponse({
       effortCap: config.effortCap ?? null,
       subagentEffortCap: config.subagentEffortCap ?? null,
       modelPinnedEfforts: config.modelPinnedEfforts ?? {},
-      efforts: CODEX_REASONING_LEVELS.map(l => l.effort),
+      efforts: [...MODEL_REASONING_EFFORTS],
     });
   }
   if (url.pathname === "/api/effort-caps" && req.method === "PUT") {
@@ -452,7 +451,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         if (!Object.hasOwn(patch, key)) continue;
         const value = patch[key];
         if (value === null || value === "") deleteConfigTopLevelKey(draft, key);
-        else if (typeof value === "string" && isCodexReasoningEffort(value)) draft[key] = value;
+        else if (typeof value === "string" && isCodexReasoningEffort(value)) draft[key] = normalizeModelReasoningEffort(value);
         else return jsonResponse({ error: "caps must be valid reasoning efforts or null" }, 400);
         touched.push(key);
       }

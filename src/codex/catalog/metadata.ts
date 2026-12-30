@@ -10,6 +10,7 @@ import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { DEFAULT_MODEL_REASONING_EFFORT, MODEL_REASONING_EFFORTS } from "../../reasoning-effort-policy";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { getProviderRegistryEntry, providerCodexAccountMode } from "../../providers/registry";
@@ -393,19 +394,14 @@ export function nativeReasoningEfforts(slug: string): string[] {
   const levels = Array.isArray(upstream?.supported_reasoning_levels)
     ? upstream!.supported_reasoning_levels as Array<{ effort?: string }>
     : [];
-  if (levels.length > 0 || discoveredNativeOpenAiRow(slug)) {
-    // Preserve the exact pinned per-model ladder. In particular, GPT-5.6 Sol and Terra
-    // include ultra while Luna intentionally ends at max.
-    return levels.flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
-  }
-  // Without a pinned row, use the standard old-ladder default.
-  return ["low", "medium", "high", "xhigh"];
+  if (levels.length === 0 && discoveredNativeOpenAiRow(slug)) return [];
+  // Local policy: every reasoning-capable native model exposes only low/high.
+  return [...MODEL_REASONING_EFFORTS];
 }
 
 /** Upstream-pinned default for a native slug, when present and non-empty. */
 export function nativeDefaultReasoningEffort(slug: string): string | undefined {
-  const level = PINNED_NATIVE_CAPABILITY_ENTRIES.get(slug)?.default_reasoning_level;
-  return typeof level === "string" && level.length > 0 ? level : undefined;
+  return nativeReasoningEfforts(slug).length > 0 ? DEFAULT_MODEL_REASONING_EFFORT : undefined;
 }
 
 /** Upstream-pinned multi-agent surface for a supported native slug, when present. */

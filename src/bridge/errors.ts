@@ -8,6 +8,7 @@ import {
 } from "../lib/upstream-retry";
 import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { ownedChatErrorPayload } from "../lib/client-error-body";
+import { scrubVeniceBareText } from "../adapters/openai-chat/provider-privacy";
 import {
   adapterFailureFromMessage,
   classifyError,
@@ -105,6 +106,7 @@ export function formatErrorResponse(
       evidence: { status: finalStatus, type: error.type, code: error.code ?? undefined },
     }).error.message;
   }
+  error.message = scrubVeniceBareText(error.message);
   const headers = new Headers({ "Content-Type": "application/json" });
   // Re-emitted as an integer this proxy formats; the incoming text is never echoed.
   const retryAfter = formatClientRetryAfter(options?.retryAfter);
@@ -159,7 +161,7 @@ export function formatUpstreamFailureResponse(
  */
 export function formatUsageLimitReachedResponse(message: string, resetsAtMs: number | null, retryAfterSeconds: number | null): Response {
   const error = {
-    message, type: "usage_limit_reached", code: "usage_limit_reached",
+    message: scrubVeniceBareText(message), type: "usage_limit_reached", code: "usage_limit_reached",
     ...(resetsAtMs !== null ? { resets_at: Math.ceil(resetsAtMs / 1000) } : {}),
   };
   const headers = new Headers({ "Content-Type": "application/json" });

@@ -387,7 +387,7 @@ export async function prepareResponsesRequest(
   const admittedKeyId = options.admission?.kind === "configured" ? options.admission.keyId : undefined;
   const admittedKeyListed = (current: OcxConfig): boolean => admittedKeyId !== undefined && (current.apiKeys ?? []).some(key => key.id === admittedKeyId);
   const keyListedAtAdmission = admittedKeyListed(advisorPlanRootConfig(config));
-  const resolver = createInboundRouteResolver({ req, config, logCtx, options, body: expanded.body, getParsed: () => parsed, inboundWire, concreteSelection, policyScope, admissionScope, inboundSelector });
+  const resolver = createInboundRouteResolver({ req, config, logCtx, options, body: expanded.body, originalBody: expanded.originalBody, resolvedConversationId, getParsed: () => parsed, inboundWire, concreteSelection, policyScope, admissionScope, inboundSelector });
   const initialRoute = resolver.resolveInitialRoute({ memoryModelApplies, memoryModelPhase, memoryModelTarget, preserveShadowModel, shadowTargetModel, shadowConversation });
   if (initialRoute instanceof Response) return initialRoute;
   const hasUnexpandedPreviousResponse = Boolean(parsed.previousResponseId) && parsed._previousResponseInputExpanded !== true;

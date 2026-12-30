@@ -9,6 +9,7 @@ import { clientRouteVisible, filterClientVisibleModels, readCliModelVisibility }
 import { resolveApiSurfaceSettings } from "../../protocols/settings";
 import type { OcxConfig } from "../../types";
 import { jsonResponse, type RequestPolicyView } from "../auth-cors";
+import { compareProviderModelKeys } from "../../lib/provider-model-order";
 
 export function desktopSnapshotBusyResponse(req: Request, policy: RequestPolicyView): Response {
   const response = jsonResponse({ error: {
@@ -17,6 +18,19 @@ export function desktopSnapshotBusyResponse(req: Request, policy: RequestPolicyV
   response.headers.set("Retry-After", "1");
   response.headers.set("Cache-Control", "no-store");
   return response;
+}
+
+function anthropicInfoSortKey(info: { id: string; display_name: string; description?: string }): { provider?: string; label: string } {
+  let base = info.display_name.trim();
+  for (;;) {
+    const stripped = base.replace(/\s+·\s+(?:1M|Fast|Persistent)$/i, "").trim();
+    if (stripped === base) break;
+    base = stripped;
+  }
+  const suffix = /^(.*)\s+\(([^()]+)\)$/.exec(base);
+  if (suffix) return { provider: suffix[2], label: suffix[1] };
+  const routed = info.description ? /^Routed by OpenCodex to (?:native )?([^/\s]+)/.exec(info.description) : null;
+  return { provider: routed?.[1], label: base };
 }
 
 export async function renderAnthropicModelListing(options: {
@@ -86,5 +100,9 @@ export async function renderAnthropicModelListing(options: {
     { modelPickerOrder: config.modelPickerOrder, modelPickerOrderMode: config.modelPickerOrderMode, featured: config.subagentModels }, configuredRoutedDisplayName(config),
     slug => decodeClaudePersistentSelector(`${claudeCodeNativeAlias(slug)}--persistent`, config) !== null,
   );
-  return jsonResponse({ data }, 200, req, policy);
+    const sorted = data
+      .map((info, index) => ({ info, index, key: anthropicInfoSortKey(info) }))
+      .sort((a, b) => compareProviderModelKeys(a.key, b.key) || a.index - b.index)
+      .map(entry => entry.info);
+    return jsonResponse({ data: sorted }, 200, req, policy);
 }

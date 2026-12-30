@@ -4,6 +4,8 @@ import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/cat
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import { stripBracketedModelSuffix } from "../../lib/model-suffix";
 import { isNewReasoningLevel } from "../../reasoning-effort";
+import { normalizeResponsesReasoningEffortPolicy } from "../../reasoning-effort-policy";
+import { resolveReasoningCapabilities } from "../../providers/reasoning-capabilities";
 import type { RouteResult } from "../../router";
 import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
@@ -51,6 +53,7 @@ import { planJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../../combos/speed";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { NATIVE_ULTRAFAST_MODELS } from "../../codex/catalog/native-ultrafast";
+import { noteTurnStateProvider } from "../turn-state-handles";
 
 /** Preview the billed xAI lane without mutating request state or resolving credentials. */
 export function previewXaiOauthWireModel(
@@ -240,6 +243,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   if (preserveAnthropicResponseModel) parsed._responseModelId = responseModelId;
   logCtx.model = virtualModel?.selectedModelId ?? route.modelId;
   logCtx.provider = route.providerName;
+  noteTurnStateProvider(route.providerName);
   logCtx.spendPoolId = route.providerName;
   // Admission precedes adapter serialization. Reserve the same explicit output cap
   // the final destination will send, and recompute from the caller on every fallback.
@@ -477,6 +481,19 @@ export async function applyFinalRouteRequestNormalization(args: {
       const reasoning = stripEmptyLadderEffort(raw.reasoning, []);
       if (reasoning === undefined) delete raw.reasoning;
       else raw.reasoning = reasoning;
+    }
+  }
+  {
+    const ladder = supportedLadderFor(route);
+    const capabilities = resolveReasoningCapabilities(route.provider, route.modelId);
+    if (ladder?.length !== 0 && capabilities.supportsReasoning !== false
+      && capabilities.supportsReasoningEffort !== false) {
+      const enforced = normalizeResponsesReasoningEffortPolicy(parsed);
+      if (!enforced.skipped && enforced.to) {
+        logCtx.requestedEffort = enforced.from && enforced.from !== enforced.to
+          ? `${enforced.from}->${enforced.to}`
+          : enforced.to;
+      }
     }
   }
   recordAttemptRequestedEffort(logCtx);

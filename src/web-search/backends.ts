@@ -80,6 +80,18 @@ export const WEB_SEARCH_BACKENDS: readonly WebSearchBackendDescriptor[] = [
     eligibleModel: candidate => candidate.provider === "google-antigravity",
   },
   {
+    backend: "deepseek",
+    // Probe = stored API key on the DeepSeek provider. The DeepSeek executor runs
+    // the DeepSeek server-side deepseek_web_search tool on the DeepSeek chat endpoint.
+    isActive: (_auth, config) => {
+      const provider = config.providers["deepseek"];
+      return !!provider && provider.disabled !== true
+        && provider.authMode !== "oauth" && provider.authMode !== "forward"
+        && !!(provider.apiKey || (provider.apiKeyPool?.length ?? 0) > 0);
+    },
+    eligibleModel: candidate => candidate.provider === "deepseek",
+  },
+  {
     backend: "exa",
     // Probe = operator key present. Exa is not an LLM: no candidate models ever
     // match, so the GUI's model list stays untouched by this backend.

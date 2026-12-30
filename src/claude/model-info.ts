@@ -1,4 +1,5 @@
-import { orderForModelPicker, catalogModelEfforts, nativeEffortClamp, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, type CatalogModel, type NativeContextLimitsInput } from "../codex/catalog";
+import { orderForModelPicker, catalogModelEfforts, nativeEffortClamp, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, nativeReasoningEfforts, type CatalogModel, type NativeContextLimitsInput } from "../codex/catalog";
+import { normalizeModelReasoningLadder } from "../reasoning-effort-policy";
 import { claudeCodeAlias, claudeCodeNativeAlias } from "./alias";
 import { cursorFastIdFor } from "../adapters/cursor/catalog";
 import { desktop3pAlias } from "./desktop-3p";
@@ -71,7 +72,9 @@ function modelCapabilities(
 
 /** Native ladder: catalog rungs that the native effort clamp passes through as identity. */
 export function nativeEffectiveLadder(slug: string): string[] {
-  const ladder = catalogModelEfforts([slug]).get(slug) ?? [];
+  const ladder = normalizeModelReasoningLadder(
+    catalogModelEfforts([slug]).get(slug) ?? nativeReasoningEfforts(slug),
+  ) ?? [];
   return ladder.filter(r => r !== "ultra" && (nativeEffortClamp(slug, r) ?? r) === r);
 }
 

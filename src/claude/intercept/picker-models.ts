@@ -16,10 +16,12 @@ export interface PickerRouteInput {
   profile?: OcxClaudeDesktopProfile;
   nativeContextCap?: NativeContextLimitsInput;
   auto?: AutoContextMode;
+  /** First-party picker bindings: a native picker id may carry an opencodex route. */
+  bindings?: Readonly<Record<string, string>>;
 }
 
 /** Candidate routes in the gateway profile's order and with its labels. */
-function renderPickerCandidates(input: PickerRouteInput): DesktopProfileModel[] {
+function renderPickerCandidates(input: PickerRouteInput, applyProfile = true): DesktopProfileModel[] {
   const candidates: DesktopProfileModel[] = [
     ...input.nativeSlugs.map(id => {
       const contextWindow = nativeOpenAiContextWindow(id, input.nativeContextCap);
@@ -35,7 +37,7 @@ function renderPickerCandidates(input: PickerRouteInput): DesktopProfileModel[] 
       ...(contextWindow === undefined ? {} : { contextWindow }),
     })),
   ];
-  return input.profile
+  return applyProfile && input.profile
     ? renderDesktopProfile(reconcileDesktopProfile(input.profile, candidates), candidates)
     : candidates;
 }
@@ -51,16 +53,18 @@ function pickerSelector(alias: string, contextWindow: number | undefined, provid
 }
 
 export function buildPickerModels(input: PickerRouteInput): PickerModelEntry[] {
-  const rendered = renderPickerCandidates(input);
+  const rendered = renderPickerCandidates(input, false);
   const out: PickerModelEntry[] = [];
   const seen = new Set<string>();
   for (const model of rendered) {
     const { provider, id } = splitRoute(model.route);
     if (provider === "anthropic" && id.startsWith("claude-")) continue;
-    const alias = provider === "native" ? claudeCodeNativeAlias(id) : aliasForRoute(provider, id);
-    if (!alias || seen.has(alias)) continue;
-    seen.add(alias);
-    out.push({ id: pickerSelector(alias, model.contextWindow, provider, id, input.auto), name: model.label,
+    // First-party Desktop rows carry the real OCX wire model id. Do not mint a Claude-shaped
+    // alias or rewrite the chosen id later: the picker id is the model name sent to /v1/messages.
+    const wireId = provider === "native" ? id : model.route;
+    if (!wireId || seen.has(wireId)) continue;
+    seen.add(wireId);
+    out.push({ id: wireId, name: model.label,
       ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }) });
   }
   return out;

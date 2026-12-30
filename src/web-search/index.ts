@@ -13,6 +13,7 @@ import { DEFAULT_STALL_TIMEOUT_SEC, providerConnectTimeoutMs, providerStallTimeo
 import { buildWebSearchTool, extractHostedWebSearch, WEB_SEARCH_TOOL_NAME } from "./synthetic-tool";
 import {
   findAnthropicSidecarProvider,
+  findDeepseekSidecarProvider,
   findGeminiSidecarProvider,
   findXaiSidecarProvider,
   resolveSidecarBackend,
@@ -27,8 +28,11 @@ export { runAnthropicWebSearch, parseAnthropicSidecarSSE } from "./anthropic-exe
 export { runXaiWebSearch, parseXaiResponsesSSE, validateXaiSearchOptions, type XaiSearchOptions } from "./xai-executor";
 export { runGeminiWebSearch, mapCcaGroundedResponse } from "./gemini-executor";
 export { runExaWebSearch, mapExaSearchResponse } from "./exa-executor";
+export { runDeepseekWebSearch, mapDeepseekSearchResponse } from "./deepseek-executor";
+import { DEEPSEEK_SIDECAR_DEFAULT_MODEL } from "./deepseek-executor";
 export {
   findAnthropicSidecarProvider,
+  findDeepseekSidecarProvider,
   findGeminiSidecarProvider,
   findXaiSidecarProvider,
   resolveSidecarBackend,
@@ -113,6 +117,8 @@ export interface SidecarPlan {
   xaiSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Present for the gemini backend (Antigravity CCA grounding path). */
   geminiSidecar?: { providerName: string; provider: OcxProviderConfig };
+  /** Present for the deepseek backend (stored API key on the DeepSeek provider). */
+  deepseekSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Opt-in x_search options for the xai backend (validated at the management layer and again in the executor). */
   xaiSearchOptions?: XaiSearchOptions;
   /** Presence marker for the exa backend — the API key itself never rides the plan. */
@@ -258,6 +264,23 @@ export function planWebSearch(
       exaConfigured: true,
       hostedTool: parsed._webSearch,
       settings: { model: cfg.model ?? DEFAULT_SIDECAR_MODEL, reasoning, timeoutMs, describeImages },
+      maxSearches,
+      routedModelStallTimeoutMs,
+      stallTimeoutSec,
+      streamRoutedModelOutput,
+    };
+  }
+
+  // DeepSeek backend: explicit-only, authenticated by the DeepSeek provider stored API key.
+  // Runs DeepSeek server-side Web Tools (deepseek_web_search + deepseek_read_url).
+  if (backend === "deepseek") {
+    const deepseekSidecar = findDeepseekSidecarProvider(config);
+    if (!deepseekSidecar) return undefined;
+    return {
+      backend: "deepseek",
+      deepseekSidecar,
+      hostedTool: parsed._webSearch,
+      settings: { model: cfg.model ?? DEEPSEEK_SIDECAR_DEFAULT_MODEL, reasoning, timeoutMs, describeImages },
       maxSearches,
       routedModelStallTimeoutMs,
       stallTimeoutSec,

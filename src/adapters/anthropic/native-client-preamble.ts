@@ -14,6 +14,13 @@ function textBlock(value: unknown): string | undefined {
   return block.type === "text" && typeof block.text === "string" ? block.text : undefined;
 }
 
+/** The observed native client's own billing line is the first system block. Upstream keeps it out of the cache key only there. */
+export function leadsWithNativeBillingLine(system: unknown, clientIdentity: AnthropicClientIdentity | undefined): boolean {
+  if (!hasObservedAnthropicClientIdentity(clientIdentity) || !Array.isArray(system) || system.length < 2) return false;
+  const billing = textBlock(system[0]);
+  return billing !== undefined && billing.length <= 4096 && !/[^\x20-\x7e]/.test(billing) && BILLING_PREAMBLE.test(billing);
+}
+
 /**
  * Only the native first-party builder asks this, after selecting its destination. The coherent handle
  * and the two exact prefix blocks select compatibility behavior, not credential authority.

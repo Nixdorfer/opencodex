@@ -302,9 +302,9 @@ export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, s
   const explicitVeto = (retryable === false || error.retryable === false) && !isTerminalRefusalCode(code) && code !== "translation_buffer_limit";
   if (explicitVeto) {
     const reportedStatus = typeof error.status === "number" ? error.status : sourceStatus;
-    if ((reportedStatus === undefined || reportedStatus === 403)
+    if ((reportedStatus === undefined || reportedStatus === 403 || reportedStatus === 502)
       && proxyMessagePresentation(proxyErrorContext, message, { type, code }) === "scope") {
-      return { message, details: { code, type, status: 403, replayVeto: "preserve_error" } };
+      return { message, details: { code, type, status: reportedStatus ?? 403, replayVeto: "preserve_error" } };
     }
     const overflowStatus = reportedStatus && reportedStatus >= 400 ? reportedStatus : 400;
     if ((code === "context_length_exceeded" || !code || code === "server_error" || code === "upstream_server_error")

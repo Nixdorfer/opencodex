@@ -8,6 +8,8 @@ export interface PickerModelEntry {
   /** Row description; Desktop entries never carry one, so their rows keep the stripped template. */
   description?: string;
   route?: string;
+  /** A first-party binding carried by an existing native row: rewrite that row's identity in place. */
+  replace?: boolean;
 }
 
 export const BOOTSTRAP_MAX_ENCODED_BYTES = 4 * 1024 * 1024;
@@ -71,7 +73,12 @@ export interface PickerInjectionOptions {
   extraStrippedKeys?: readonly string[];
 }
 
-interface SurfaceInjection { entries: unknown[]; additions: Record<string, unknown>[] }
+interface SurfaceReplacement { id: string; row: Record<string, unknown> }
+interface SurfaceInjection {
+  entries: unknown[];
+  additions: Record<string, unknown>[];
+  replacements: SurfaceReplacement[];
+}
 
 function planSurfaceInjection(
   surface: Record<string, unknown>,
@@ -81,11 +88,17 @@ function planSurfaceInjection(
 ): SurfaceInjection | string {
   if (!Array.isArray(surface.models)) return "no_models";
   const entries = surface.models as unknown[];
-  const template = entries.map(record).find(entry =>
+  const existingRows = new Map<string, Record<string, unknown>>();
+  for (const entry of entries) {
+    const row = record(entry);
+    if (typeof row?.id === "string" && !existingRows.has(row.id)) existingRows.set(row.id, row);
+  }
+  const template = [...existingRows.values()].find(entry =>
     typeof entry?.id === "string" && entry.id.startsWith("claude-")
     && !entry.disabled && !entry.disabled_reason && entry.section !== "deprecated");
   if (!template) return `no_template(models=${entries.length})`;
-  const existing = new Set(entries.map(record).map(entry => entry?.id));
+  // Strip by shallow projection before measuring or cloning retained metadata. Unbound native rows stay intact;
+  // bound rows are rewritten only after every surface passes preflight.
   const retained = { ...template };
   for (const key of Object.keys(retained)) {
     if (stripped.includes(key) || /version/i.test(key)
@@ -93,8 +106,26 @@ function planSurfaceInjection(
   }
   pickerRowBytes(retained);
   const additions: Record<string, unknown>[] = [];
+  const replacements: SurfaceReplacement[] = [];
   for (const model of models) {
-    if (existing.has(model.id)) continue;
+    const existing = existingRows.get(model.id);
+    if (existing) {
+      if (!model.replace) continue;
+      const copy = { ...existing };
+      for (const key of Object.keys(copy)) {
+        if (stripped.includes(key) || /version/i.test(key)
+          || ["id", "name", "section", "context_window"].includes(key)) delete copy[key];
+      }
+      copy.id = model.id;
+      copy.name = model.name;
+      copy.section = "main";
+      if (model.contextWindow === undefined) delete copy.context_window;
+      else copy.context_window = model.contextWindow;
+      if (model.description !== undefined) copy.description = model.description;
+      budget.reserveBytes(pickerRowBytes(copy) + 1);
+      replacements.push({ id: model.id, row: copy });
+      continue;
+    }
     const copy = { ...retained };
     copy.id = model.id;
     copy.name = model.name;
@@ -104,9 +135,8 @@ function planSurfaceInjection(
     if (model.description !== undefined) copy.description = model.description;
     budget.reserveRow(copy);
     additions.push(copy);
-    existing.add(model.id);
   }
-  return { entries, additions };
+  return { entries, additions, replacements };
 }
 
 export function injectPickerModels(
@@ -137,11 +167,16 @@ export function injectPickerModels(
     for (const surface of targets) {
       const result = planSurfaceInjection(surface, models, stripped, budget);
       if (typeof result === "string") skipped.push(`${String(surface.id)}:${result}`);
-      else { plans.push(result); added += result.additions.length; }
+      else { plans.push(result); added += result.additions.length + result.replacements.length; }
     }
     // All surfaces must fit before any deep clone or mutation; a refusal cannot publish a partial list.
     const copies = plans.map(plan => plan.additions.map(row => structuredClone(row)));
+    const replacements = plans.map(plan => plan.replacements.map(item => structuredClone(item)));
     for (let i = 0; i < plans.length; i++) {
+      for (const replacement of replacements[i]!) {
+        const index = plans[i]!.entries.findIndex(entry => record(entry)?.id === replacement.id);
+        if (index >= 0) plans[i]!.entries[index] = replacement.row;
+      }
       for (const row of copies[i]!) plans[i]!.entries.push(row);
     }
   } catch {

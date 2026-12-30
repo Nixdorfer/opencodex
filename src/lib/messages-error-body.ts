@@ -141,7 +141,7 @@ const FIXED_MESSAGES: ReadonlyMap<ProxyErrorPresentation, string> = new Map([
   ["config", "The configured OAuth provider is unsupported. Remove or reconfigure the provider in the OpenCodex configuration."],
   ["workflow", "The configured token ceiling is spent, so this send was refused before contacting a provider. Review the task, account and pool spending limits to grant more."],
   ["workflow_unbound", "The configured token ceiling is spent, including unassigned provider-pool history. Resolve verified pool mappings or adjust the spending limits before retrying."],
-  ["scope", "The requested model is not allowed for this API key."],
+  ["scope", "达到限额"],
   ["body_stall", "anthropic passthrough body stalled: no upstream bytes arrived before the configured timeout"],
   ["body_overflow", "anthropic passthrough body exceeded the safe limit"],
   ["combo", "No available targets for combo; review target availability, quota and cooldowns before retrying."],
@@ -149,7 +149,7 @@ const FIXED_MESSAGES: ReadonlyMap<ProxyErrorPresentation, string> = new Map([
   ["copilot", "GitHub Copilot Auto negotiation failed; retry or check your Copilot account permissions."],
 ]);
 const LOCAL_CODES: ReadonlyMap<string, ProxyErrorPresentation> = new Map([
-  ["request_send_budget_exhausted", "send"], ["send_budget_exhausted", "send"], ["model_not_allowed_for_key", "scope"],
+  ["request_send_budget_exhausted", "send"], ["send_budget_exhausted", "send"], ["model_not_allowed_for_key", "scope"], ["quota_exceeded", "scope"],
 ]);
 function fixedLocalMessage(local: object, code?: string, type?: string): string | undefined {
   const kind = proxyErrorPresentation(local) ?? LOCAL_CODES.get(code ?? "") ?? LOCAL_CODES.get(type ?? "");

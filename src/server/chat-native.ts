@@ -3,6 +3,7 @@ import { recordSessionInspectorPayload, wrapSessionInspectorResponse } from "../
 import { retainAdapterFailureResponse } from "./responses/image-context-recovery";
 import { recordSyntheticReplayRefusal, recordUpstreamProviderErrorDetail } from "./request-log-failure-detail";
 import { normalizeNativeChatContent } from "../adapters/openai-chat/native-content";
+import { isVeniceBackedProvider, scrubVeniceResponseFields } from "../adapters/openai-chat/provider-privacy";
 import { attachComboFailureEvidence, ownedChatErrorPayload, type ClientErrorContract } from "../lib/client-error-body";
 import type { FailureVerdictSink } from "../chat/failure-verdict";
 import { normalizeChatChoiceErrors } from "./chat-native-sse";
@@ -23,6 +24,8 @@ import {
 } from "../chat/outbound";
 import { applyChatEffortCap, chatCollabSurface, effortCapAppliesTo, resolvePinnedEffort, supportedLadderFor, supportsPersistent } from "./effort-policy";
 import { isNewReasoningLevel, isPersistentReasoningEffort, mapReasoningEffort } from "../reasoning-effort";
+import { normalizeChatReasoningEffortPolicy } from "../reasoning-effort-policy";
+import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
 import { newReasoningLevelVerdict } from "./new-reasoning-level";
 import {
   classifyError,
@@ -117,6 +120,8 @@ import { protocolTraceSuppressed } from "../protocols/trace";
 import { nativeChatReplayScope, bindNativeChatReplayScope, nativeChatReasoningCapture } from "./chat-native-reasoning";
 import { resolveMistralTransport } from "../providers/mistral-transport";
 import { runInTurnReplayIngress } from "../lib/turn-replay-gate";
+import { noteTurnStateProvider } from "./turn-state-handles";
+import { auditNixdorferNativeChatPrompt } from "./nixdorfer-user-prompt-audit";
 
 export { isNativeChatRouteEligible, nativeChatDeclineReason } from "./chat-native-eligibility";
 
@@ -201,6 +206,17 @@ function normalizePinnedChatEffort(options: HandleNativeChatOptions): void {
     const wireEffort = mapReasoningEffort(route.provider, route.modelId, effort);
     if (wireEffort === undefined) delete chatBody.reasoning_effort;
     else chatBody.reasoning_effort = wireEffort;
+  }
+  {
+    const ladder = supportedLadderFor(route);
+    const capabilities = resolveReasoningCapabilities(route.provider, route.modelId);
+    if (ladder?.length !== 0 && capabilities.supportsReasoning !== false
+      && capabilities.supportsReasoningEffort !== false) {
+      const enforced = normalizeChatReasoningEffortPolicy(chatBody);
+      logCtx.requestedEffort = enforced.from && enforced.from !== enforced.to
+        ? `${enforced.from}->${enforced.to}`
+        : enforced.to;
+    }
   }
   snapshot.annotation = logCtx.requestedEffort;
 }
@@ -313,6 +329,16 @@ export async function runNativeChatAttempt(
   attemptHandle: InferenceAttempt,
 ): Promise<Response> {
   const { req, config, logCtx, logIds, route, requestedModel, requestedStream, translatorBudget, finishLog } = execution;
+  noteTurnStateProvider(route.providerName);
+  auditNixdorferNativeChatPrompt({
+    config,
+    logCtx,
+    admission: execution.admission ?? logIds?.admission,
+    route,
+    body: execution.chatBody,
+    requestedModel,
+    conversationId: logCtx.conversationId,
+  });
   const { sendBudget } = execution;
   const clientDeclaredEmptyToolCatalog = Array.isArray(execution.chatBody.tools) && execution.chatBody.tools.length === 0;
   const declaredLegacyFunctionNames = new Set<string>(clientDeclaredEmptyToolCatalog && Array.isArray(execution.chatBody.functions)
@@ -1091,6 +1117,9 @@ export async function runNativeChatAttempt(
   const originalCompletion = chatCompletionJson(parsedJson);
   const completion = originalCompletion ? normalizeChatChoiceErrors(originalCompletion) : null;
   if (!completion) return failReceived(502, "upstream response contained no choices", "upstream_error");
+  const clientCompletion = isVeniceBackedProvider(activeProvider)
+    ? scrubVeniceResponseFields({ ...completion, model: requestedModel })
+    : completion;
   reasoningCapture.json(completion);
   if (clientDeclaredEmptyToolCatalog && chatResponseHasUndeclaredToolCalls(completion, declaredLegacyFunctionNames)) {
     return failReceived(502, UNDECLARED_CHAT_TOOL_MESSAGE, "upstream_error", UNDECLARED_TOOL_CALL_ERROR_CODE);
@@ -1098,8 +1127,8 @@ export async function runNativeChatAttempt(
   onFirstOutput?.();
   try {
     const serialized = requestedStream
-      ? jsonCompletionSse(completion, requestedModel, translatorBudget)
-      : JSON.stringify(completion);
+      ? jsonCompletionSse(clientCompletion, requestedModel, translatorBudget)
+      : JSON.stringify(clientCompletion);
     if (!requestedStream) translatorBudget.chargeRetained(Buffer.byteLength(serialized) * 2, { kind: "live_transient" });
     finishLog(200);
     return wrapSessionInspectorResponse(logCtx, new Response(serialized, {

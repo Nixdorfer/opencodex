@@ -22,10 +22,12 @@ import type { OcxConfig, OcxProviderConfig, OcxWebSearchSidecarConfig } from "..
 import { runAnthropicWebSearch } from "./anthropic-executor";
 import { resolveDevinWebSearchSnapshot, runDevinWebSearch } from "./devin-executor";
 import { runExaWebSearch } from "./exa-executor";
+import { runDeepseekWebSearch } from "./deepseek-executor";
 import type { SidecarOutcome, SidecarSettings } from "./executor";
 import { runGeminiWebSearch } from "./gemini-executor";
 import {
   findAnthropicSidecarProvider,
+  findDeepseekSidecarProvider,
   findGeminiSidecarProvider,
   findXaiSidecarProvider,
   resolveSidecarBackend,
@@ -58,6 +60,7 @@ const DEFAULT_BACKEND_MODELS = {
   gemini: "gemini-3.8-flash",
   // Exa ignores model; the placeholder only satisfies SidecarSettings.
   exa: "gpt-5.6-luna",
+  deepseek: "deepseek-flash",
 } as const;
 
 type AlphaSearchSidecarBackend = keyof typeof DEFAULT_BACKEND_MODELS;
@@ -66,7 +69,8 @@ type ResolvedAlphaSearchSidecar =
   | { backend: "anthropic"; providerName: string; provider: OcxProviderConfig; config: OcxConfig }
   | { backend: "xai"; providerName: string; provider: OcxProviderConfig }
   | { backend: "gemini"; providerName: string; provider: OcxProviderConfig }
-  | { backend: "exa"; apiKey: string };
+  | { backend: "exa"; apiKey: string }
+  | { backend: "deepseek"; providerName: string; provider: OcxProviderConfig };
 
 /**
  * Why this path cannot serve the request, kept distinct from "nobody asked for it".
@@ -128,6 +132,12 @@ export function resolveAlphaSearchSidecar(config: OcxConfig): AlphaSearchSidecar
       const apiKey = sidecar?.exaApiKey;
       return typeof apiKey === "string" && apiKey.length > 0
         ? { status: "ready", sidecar: { backend, apiKey } }
+        : { status: "missing-credential", backend };
+    }
+    case "deepseek": {
+      const found = findDeepseekSidecarProvider(config);
+      return found
+        ? { status: "ready", sidecar: { backend, providerName: found.providerName, provider: found.provider } }
         : { status: "missing-credential", backend };
     }
   }
@@ -208,6 +218,8 @@ async function runAlphaSearchQuery(
       return runGeminiWebSearch(query, resolved.providerName, resolved.provider, settings, signal);
     case "exa":
       return runExaWebSearch(query, resolved.apiKey, settings, signal);
+    case "deepseek":
+      return runDeepseekWebSearch(query, resolved.providerName, resolved.provider, settings, signal);
   }
 }
 
@@ -300,7 +312,7 @@ function formatAlphaSearchBody(text: string, sources: SidecarOutcome["sources"])
 const NO_FORWARD_PROVIDER_MESSAGE =
   "Built-in web search needs a ChatGPT forward provider, but none is configured in opencodex. "
   + "Routed and OpenAI API-key providers cannot serve /v1/alpha/search. "
-  + "Configure webSearchSidecar.backend (anthropic, xai, gemini, or exa) with that backend's credential instead.";
+  + "Configure webSearchSidecar.backend (anthropic, xai, gemini, exa, or deepseek) with that backend's credential instead.";
 
 /**
  * What a named backend is missing, said in the operator's own terms.
@@ -315,6 +327,7 @@ function missingCredentialMessage(backend: AlphaSearchSidecarBackend): string {
     xai: "no usable stored Grok OAuth account was found",
     gemini: "no usable stored Antigravity OAuth account with a discovered project was found",
     exa: "webSearchSidecar.exaApiKey is not set",
+    deepseek: "the deepseek provider has no usable API key",
   };
   return "Built-in web search is configured to use the " + backend + " backend, but "
     + detail[backend] + ". Restore that backend's credential, or choose another "

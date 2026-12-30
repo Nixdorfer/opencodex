@@ -4,6 +4,7 @@ import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../lib/runtime-
 import { preSend } from "../responses/pre-send";
 import { rethrowRequestContainerCapacity } from "../request-container-budget";
 import { messagesUnknownEndpointMessage } from "../../lib/messages-error-body";
+import { isClaudeMessageThreadPath } from "../../claude/message-threads";
 import type { Server, ServerWebSocket } from "bun";
 import {
   claudeInterceptRouteAllowed,
@@ -225,6 +226,7 @@ import { isGeminiNativePath } from "../gemini-native-paths";
 import { geminiError } from "../gemini-inbound";
 import { dispatchGeminiRoute } from "./gemini-routes";
 import { dispatchKeyScopedRead } from "./key-scoped-reads";
+import { sanitizeVeniceClientResponse } from "../../adapters/openai-chat/provider-privacy";
 
 import { readyProtocolMetadata } from "../../remote/protocol";
 import { homeInstanceId, stampServedBy } from "../../remote/served-by";
@@ -233,8 +235,9 @@ import { createWebsocketHandler } from "./websocket-handler";
 import { reasoningArchiveErrorResponse } from "../responses/reasoning-archive-error";
 import { withGrokSessionIdentity } from "../../grok/session-identity";
 import { withCallerSessionIdentity } from "../caller-session-identity";
+import { withEndlessRetry } from "../endless-retry";
 import { agentAssertionUnsupportedResponse, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
-import { runTurnStateCallerScope } from "../turn-state-handles";
+import { isTurnStateProviderActive, runTurnStateCallerScope } from "../turn-state-handles";
 import { classifyRequestPeer, currentRequestIsLocal, runWithRequestPeer } from "../../lib/request-peer-scope";
 import { runWithFeatureSnapshot } from "../../features/kill-switches";
 import { interceptedRequestPeerAddress } from "../../claude/intercept/listener";
@@ -1134,6 +1137,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         if (!isAllowedRequestOrigin(req, policy)) {
           return withCors(formatErrorResponse(403, "origin_rejected", "cross-origin data-plane request blocked"), req, policy);
         }
+        disableResponsesRequestTimeout(req, requestServer);
+        return withEndlessRetry(req, { protocol: "responses", isDraining, run: async req => {
         const start = Date.now();
         const requestId = nextRequestLogId(start);
         const logCtx: RequestLogContext = {
@@ -1197,6 +1202,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             requestId, true,
           );
         }, { requestId, start, logCtx });
+        } });
       }
 
       // Anthropic Messages inbound (Claude Code). count_tokens FIRST (longer path).
@@ -1219,7 +1225,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         ));
       }
 
-      if (url.pathname === "/v1/messages" && req.method === "POST") {
+      if ((url.pathname === "/v1/messages" || isClaudeMessageThreadPath(url.pathname)) && req.method === "POST") {
         disableResponsesRequestTimeout(req, requestServer);
         if (isDraining()) {
           return drainingResponse(req, policy);
@@ -1231,6 +1237,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         if (!isAllowedRequestOrigin(req, policy)) {
           return withCors(anthropicErrorResponse(403, "cross-origin data-plane request blocked", "permission_error"), req, policy);
         }
+        return withEndlessRetry(req, { protocol: "messages", isDraining, run: async req => {
         const start = Date.now();
         const requestId = nextRequestLogId(start);
         const logCtx: RequestLogContext = {
@@ -1256,6 +1263,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           policy,
         )), { requestId, start, logCtx, onLogged: () => { ownsRequestLog = true; } });
         return ownsRequestLog ? withMessagesRequestLogId(response, requestId) : response;
+        } });
       }
 
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
@@ -1658,13 +1666,37 @@ export function createServeOptions(ctx: ServeOptionsContext) {
     websocket: createWebsocketHandler(ctx, requestMetrics),
   } as const;
   const routeFetch = serveOptions.fetch;
-  return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => runWithRequestPeer(
-    classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers), () => runWithFeatureSnapshot(() => runTurnStateCallerScope(async () => {
-      const path = codexCompatibleUrl(req.url).pathname;
-      const response = stampServedBy(req.method, path, await routeFetch(req, requestServer));
-      if (preSend && response && req.method === "POST" && (path === "/v1/responses" || path === "/v1/chat/completions" || path === "/v1/messages")) {
-        return preSend.client(response);
-      }
-      return response;
-    }))) } as const;
+  return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => {
+    const ingress = ingressForServer(requestServer);
+    return runWithRequestPeer(
+      classifyRequestPeer(ingress, requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers),
+      () => runWithFeatureSnapshot(() => runTurnStateCallerScope(async () => {
+        const pathname = codexCompatibleUrl(req.url).pathname;
+        const response = stampServedBy(req.method, pathname, await routeFetch(req, requestServer));
+        if (!response) return response as unknown as Response;
+        const dataPlane = ingress === "claude-intercept" || ingress === "hub-link"
+          || pathname.startsWith("/v1/") || pathname.startsWith("/v1beta/")
+          || isOllamaNativePath(pathname) || isGeminiNativePath(pathname);
+        const metadataPath = pathname === "/v1/models" || pathname.startsWith("/v1/models/") || pathname === "/v1/hub-state" || pathname === "/v1/catalog";
+        const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+        const body: "all" | "sse-errors" | "none" = response.status >= 400 ? "all" : contentType.includes("text/event-stream") ? "sse-errors" : metadataPath ? "all" : "none";
+        const protocol: "responses" | "messages" | "chat" = pathname === "/v1/messages" || pathname.startsWith("/v1/messages/")
+          ? "messages"
+          : pathname === "/v1/responses" || pathname.startsWith("/v1/responses/")
+            ? "responses"
+            : "chat";
+        const finalResponse = dataPlane
+          ? await sanitizeVeniceClientResponse(response, {
+            body,
+            protocol,
+            blockSensitive: isTurnStateProviderActive("nixdorfer"),
+          })
+          : response;
+        if (preSend && req.method === "POST" && (pathname === "/v1/responses" || pathname === "/v1/chat/completions" || pathname === "/v1/messages")) {
+          return preSend.client(finalResponse);
+        }
+        return finalResponse;
+      })),
+    );
+  } } as const;
 }

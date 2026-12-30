@@ -53,7 +53,7 @@ import { formatErrorResponse } from "../../bridge";
 import { upstreamCodeForComboFailure } from "../../bridge/errors";
 import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "../../adapters/ollama-native";
 import { carryReplayRefusal, carryReplayRefusalToClient, hasClientReplayVeto, hasExplicitClientReplayVeto, hasNoRetryDirective, isAutomaticReplayBlocked, isReplayRefusalCode, isReplayRefusalResponse, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal, replayRefusalBodyVerdict, requireClientReplayVeto, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
-import { MODEL_NOT_ALLOWED_FOR_KEY } from "../admission-model-scope";
+import { MODEL_SCOPE_DENIED_STATUS } from "../admission-model-scope";
 import { usageFromResponsesPayload } from "../request-log";
 import type { ResponsesTerminalStatus } from "../../bridge";
 import { isXaiLegacyPrivacyError, isXaiPrivacyModeRefusal, xaiPrivacyModeRefusal, XAI_LEGACY_PRIVACY_MESSAGE } from "../../providers/xai-privacy-mode";
@@ -551,8 +551,8 @@ export async function consumeComboFailure(
           response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code ?? normalized.type,
         )) || undefined;
       }
-      if (response.status === 403 && ((proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY)
-        || (isProxyError(response) && upstreamCode === FEATURE_DISABLED_CODE))) {
+      if ((response.status === MODEL_SCOPE_DENIED_STATUS && proxyErrorPresentation(response) === "scope")
+        || (response.status === 403 && isProxyError(response) && upstreamCode === FEATURE_DISABLED_CODE)) {
         scopeRefusalBody = body.text;
       }
     }
@@ -608,7 +608,7 @@ export async function consumeComboFailure(
     ? projectReplayRefusal(isReplayRefusalCode(upstreamCode) ? upstreamCode : UPSTREAM_RESET_REPLAY_REFUSED_CODE,
       bodyVeto || hasExplicitClientReplayVeto(response))
     : scopeRefusalBody !== undefined
-    ? new Response(scopeRefusalBody, { status: 403, headers: { "Content-Type": "application/json" } })
+    ? new Response(scopeRefusalBody, { status: response.status, headers: { "Content-Type": "application/json" } })
     : formatErrorResponse(
     response.status,
     cyberFailure ? (upstreamType ?? CYBER_POLICY_ERROR_CODE) : "upstream_error",

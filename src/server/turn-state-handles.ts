@@ -16,11 +16,22 @@ const byHandle = new Map<string, Entry>();
 const byBoundValue = new Map<string, string>();
 
 // The admitted caller of the request being served. Admission records it; the provider fetch reads it.
-type CallerScope = { caller?: string };
+type CallerScope = { caller?: string; providerName?: string };
 const callerScope = new AsyncLocalStorage<CallerScope>();
 
 export function runTurnStateCallerScope<T>(run: () => T): T {
   return callerScope.run({}, run);
+}
+
+export function noteTurnStateProvider(providerName: string | undefined): void {
+  const scope = callerScope.getStore();
+  if (!scope || !providerName) return;
+  scope.providerName = providerName;
+}
+
+export function isTurnStateProviderActive(providerName: string): boolean {
+  const active = callerScope.getStore()?.providerName;
+  return active !== undefined && active.toLowerCase() === providerName.toLowerCase();
 }
 
 /** Record the admitted caller for the current request: a configured key id, an environment principal, or loopback. */

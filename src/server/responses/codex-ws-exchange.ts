@@ -8,6 +8,7 @@ import { completeIncrementalFrame, recordIncrementalDispatch, type IncrementalPl
 import { NativeSteeringError } from "./native-steering";
 import { NativeContinuationRefusalError } from "./native-continuation-refusal";
 import { mergeSteeringContinuation } from "./native-steering-settings";
+import { normalizeResponsesBodyReasoningPolicy } from "../../reasoning-effort-policy";
 import { markNativeControlResponse } from "./native-response-control";
 import type { NativeResponseControl } from "./native-response-control";
 import { MAX_CLIENT_SSE_FRAME_BYTES } from "../sse-frame-buffer";
@@ -638,6 +639,9 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               outgoing = nativeControl.kind === "steering"
                 ? mergeSteeringContinuation(continuationBase, frame)
                 : { ...continuationBase, input: frame.input, previous_response_id: frame.previous_response_id };
+            }
+            if (frame.type === "response.create") {
+              normalizeResponsesBodyReasoningPolicy(outgoing as Record<string, unknown>);
             }
             const text = JSON.stringify(outgoing);
             nativeControl.assertOutboundFrame?.(text);

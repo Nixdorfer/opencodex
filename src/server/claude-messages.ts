@@ -34,6 +34,7 @@ import { resolveClaudeBridgePoolSession } from "./claude-bridge-pool-session";
 import {
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
   AdmissionModelDeniedError,
+  MODEL_SCOPE_DENIED_STATUS,
   assertRouteAllowedByScope,
   resolveAdmissionModelScope,
   routeAllowedByScope,
@@ -71,7 +72,7 @@ import { linkAdvisorPlanConfig } from "./responses/advisor-plan-slot";
 import { claudeCodeForIngress } from "../claude/intercept/model-bindings";
 import { classifyInterceptClient } from "../claude/intercept/client-class";
 import { analyzeClaudeCompatibility, isClaudeCompatibilityMode } from "../claude/compatibility";
-import { carriesMessageThread, MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE, messageThreadUnsupportedResponse } from "../claude/message-threads";
+import { carriesMessageThread, isClaudeMessageThreadPath, MESSAGE_THREAD_UNSUPPORTED_ERROR_CODE, messageThreadUnsupportedResponse } from "../claude/message-threads";
 import { normalizeNativeAnthropicBaseUrl, upstreamRelayUrl } from "../claude/intercept/upstream-relay-url";
 import {
   applyReplayRefusalClientHeaders,
@@ -294,7 +295,11 @@ export async function handleClaudeMessages(
   requestPolicy: RequestPolicyView = config,
   ingress: ClaudeIngressOptions = {},
 ): Promise<Response> {
-  const translatorBudget = createTranslatorBudget();
+  // The local Claude bridge retains translated history while serializing three
+  // more copies. Allow image-heavy Desktop sessions room for a 16 MiB turn.
+  const translatorBudget = createTranslatorBudget(
+    ingress.claudeIntercept ? { maxTurnBytes: 64 * 1024 * 1024 } : {},
+  );
   try {
     const response = await handleClaudeMessagesWithBudget(req, config, logCtx, translatorBudget, logIds, requestPolicy, ingress);
     const finalized = carryProxyError(response, finalizeTranslatorBudgetResponse(response, translatorBudget, req.signal));
@@ -365,6 +370,12 @@ async function handleClaudeMessagesWithBudget(
 ): Promise<Response> {
   logCtx.surface = "claude";
   const disabled = claudeInboundDisabled(config);
+  if (isClaudeMessageThreadPath(new URL(req.url).pathname)) {
+    // OCX: 3p local projects coordinator: direct gateway thread URLs must request a full-context retry.
+    logCtx.errorCode = "claude_thread_unsupported";
+    if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+    return messageThreadUnsupportedResponse();
+  }
   if (disabled) {
     markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["surface-disabled"] });
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
@@ -784,7 +795,7 @@ async function handleClaudeMessagesWithBudget(
       logCtx.requestedModel = requestedModel;
       projectAdmissionModelDeniedLog(err, logCtx);
       const response = admissionModelDeniedResponse(err);
-      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 403, { closeReason: "non_stream" });
+      if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, MODEL_SCOPE_DENIED_STATUS, { closeReason: "non_stream" });
       return response;
     }
     if (err instanceof UnknownRoutingPolicyError) {

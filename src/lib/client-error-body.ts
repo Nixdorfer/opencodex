@@ -5,12 +5,13 @@ import { isDeveloperRoleRejection } from "./developer-role-rejection";
 import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "../adapters/agy-acp/messages";
 import { DISABLED_PROVIDER_MESSAGES } from "../features/provider-kill-switch";
 import { COMMAND_CODE_DECISION_MODEL_MESSAGE } from "../providers/command-code-decision-models";
+import { scrubVeniceBareText } from "../adapters/openai-chat/provider-privacy";
 
 const openaiTypes = ["invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "server_error", "upstream_error", "insufficient_quota", "client_cancelled", "cyber_policy", "model_not_allowed_for_key", "api_error", "overloaded_error"] as const;
 const openaiCodes = [
   "spend_ledger_storage_unavailable", "previous_response_not_found", "client_cancelled", "client_closed_request",
   "cyber_policy", "input_admission_refused", "inbound_body_too_large", "context_length_exceeded", "tool_catalog_too_large",
-  "rate_limit_exceeded", "insufficient_quota", "request_send_budget_exhausted", "origin_rejected", "upstream_server_error",
+  "rate_limit_exceeded", "insufficient_quota", "quota_exceeded", "request_send_budget_exhausted", "origin_rejected", "upstream_server_error",
   "invalid_api_key", "permission_denied", "location_not_supported", "subscription_required", "server_is_overloaded", "invalid_request_error",
   "usage_limit_reached", "slow_down", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "model_not_in_plan",
   "upstream_reset_replay_refused", "upstream_response_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
@@ -121,7 +122,7 @@ export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
     ?? (options.contract ? CLIENT_ERROR_CONTRACTS[options.contract] : undefined) ?? fixedMessage
     ?? LOCAL_CHAT_ERROR_MESSAGES.get(options.localReason ?? "") ?? CODE_MESSAGES.get(code ?? "")
     ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
-  return { error: { message, type, param: null, code } };
+  return { error: { message: scrubVeniceBareText(message), type, param: null, code } };
 }
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["MODEL_NOT_IN_PLAN", CLIENT_ERROR_CONTRACTS.model_not_in_plan],

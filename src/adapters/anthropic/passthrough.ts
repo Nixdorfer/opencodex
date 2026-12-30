@@ -19,7 +19,7 @@ import {
 } from "../anthropic";
 import { applyAnthropicClientIdentity, hasObservedAnthropicClientIdentity, type AnthropicClientIdentity } from "./client-identity";
 import { bindAnthropicAccountMetadata, extractAnthropicCallerSessionId } from "./account-metadata";
-import { shouldPreserveNativeClientPreamble } from "./native-client-preamble";
+import { shouldPreserveNativeClientPreamble, leadsWithNativeBillingLine } from "./native-client-preamble";
 import { allowlistAnthropicBetas } from "./beta-allowlist";
 import { pairAnthropicBetaBody } from "./beta-body-pairs";
 import { applyAnthropicNativeCacheTtlDefault, resolveAnthropicCacheRetention } from "./cache-retention";
@@ -168,7 +168,9 @@ export function anthropicOAuthWireBody(body: Rec, clientIdentity?: AnthropicClie
   } else if (Array.isArray(body.system)) {
     const first = body.system[0];
     const present = isRec(first) && first.type === "text" && first.text === CLAUDE_CODE_SYSTEM_INSTRUCTION;
-    out.system = present ? body.system : [identity, ...body.system];
+    out.system = present ? body.system
+      : leadsWithNativeBillingLine(body.system, clientIdentity) ? [first, identity, ...body.system.slice(1)]
+      : [identity, ...body.system];
   } else {
     out.system = [identity];
   }

@@ -27,6 +27,7 @@ import type { AuxiliaryModelSend } from "../lib/request-execution-budget";
 import { runXaiWebSearch, type XaiSearchOptions } from "./xai-executor";
 import { runGeminiWebSearch } from "./gemini-executor";
 import { runExaWebSearch } from "./exa-executor";
+import { runDeepseekWebSearch } from "./deepseek-executor";
 import type { WebSearchBackendId } from "./index";
 import { pacingHeaderDeadline } from "./header-deadline";
 import { redactSecretString } from "../lib/redact";
@@ -382,6 +383,8 @@ export interface WebSearchLoopDeps {
   xaiSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Required for the gemini backend: the stored Antigravity CCA provider (L8). */
   geminiSidecar?: { providerName: string; provider: OcxProviderConfig };
+  /** Required for the deepseek backend: the DeepSeek provider holding the stored API key. */
+  deepseekSidecar?: { providerName: string; provider: OcxProviderConfig };
   /** Required for the exa backend: the operator key, read from config at plan unpack (L9). */
   exaApiKey?: string;
   /** Opt-in x_search options for the xai backend. */
@@ -1197,6 +1200,10 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
             outcome = deps.exaApiKey
               ? await runExaWebSearch(query, deps.exaApiKey, settings, signal)
               : { text: "", sources: [], error: "exa backend selected without an exaApiKey" };
+          } else if (backend === "deepseek") {
+            outcome = deps.deepseekSidecar
+              ? await runDeepseekWebSearch(query, deps.deepseekSidecar.providerName, deps.deepseekSidecar.provider, settings, signal)
+              : { text: "", sources: [], error: "deepseek backend selected without a resolved DeepSeek provider" };
           } else {
             outcome = await runWebSearch(query, hostedTool, forwardProvider!, selectedForwardHeaders, settings, signal, recordSidecarOutcome, deps.beforeSidecarDispatch);
           }

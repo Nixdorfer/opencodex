@@ -3,6 +3,7 @@ import type { OcxConfig } from "../../types";
 import { getConfigDir } from "../../config/paths";
 import { discardPickerCaKey } from "../../claude/intercept/picker-ca";
 import type { PickerRouteInput } from "../../claude/intercept/picker-models";
+import { readInterceptBindings } from "../../claude/intercept/model-bindings";
 import {
   isClaudeDesktopMode,
   observeClaudeDesktopMode,
@@ -96,12 +97,14 @@ export async function loadPickerRoutesFromCatalog(deps: LoadPickerRoutesDeps = {
     ? inputs.routedModels.filter(model => desktopRouteVisible(visibility, `${model.provider}/${model.id}`))
     : inputs.routedModels
   ).map(model => ({ provider: model.provider, id: model.id, contextWindow: model.contextWindow }));
+  const bindings = readInterceptBindings(config.claudeCode);
   return {
     nativeSlugs,
     routedModels,
     ...(config.claudeCode?.desktopProfile ? { profile: config.claudeCode.desktopProfile } : {}),
     nativeContextCap: inputs.nativeContextCap,
     auto: resolveAutoContext(config.claudeCode),
+    ...(Object.keys(bindings).length > 0 ? { bindings } : {}),
   };
 }
 

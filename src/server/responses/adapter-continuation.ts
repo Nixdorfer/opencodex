@@ -39,7 +39,10 @@ import {
   SendBudgetExhaustedError, errorDestinationLabel,
 } from "../../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
-import { AdmissionModelDeniedError, MODEL_NOT_ALLOWED_FOR_KEY } from "../admission-model-scope";
+import {
+  AdmissionModelDeniedError, MODEL_SCOPE_DENIED_CODE, MODEL_SCOPE_DENIED_MESSAGE,
+  MODEL_SCOPE_DENIED_STATUS, MODEL_SCOPE_DENIED_TYPE,
+} from "../admission-model-scope";
 import { HostedAdvisorSpendRefusal } from "./policy-request-scope";
 import { redactSecretString } from "../../lib/redact";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
@@ -165,12 +168,16 @@ export function createAdapterContinuations(
     }
     const refusal = unwrapUpstreamRetryEvidenceError(error);
     if (refusal instanceof HostedAdvisorSpendRefusal) return refusal.event();
-    if (refusal instanceof AdmissionModelDeniedError || refusal instanceof SendBudgetExhaustedError) rememberProxyErrorMessage(logCtx, refusal.message, { status: refusal instanceof AdmissionModelDeniedError ? 403 : 429,
-      type: refusal instanceof AdmissionModelDeniedError ? MODEL_NOT_ALLOWED_FOR_KEY : "rate_limit_error", code: refusal instanceof AdmissionModelDeniedError ? MODEL_NOT_ALLOWED_FOR_KEY : refusal.code, presentation: refusal instanceof AdmissionModelDeniedError ? "scope" : "send" });
+    if (refusal instanceof AdmissionModelDeniedError) rememberProxyErrorMessage(logCtx, MODEL_SCOPE_DENIED_MESSAGE, {
+      status: MODEL_SCOPE_DENIED_STATUS, type: MODEL_SCOPE_DENIED_TYPE, code: MODEL_SCOPE_DENIED_CODE, presentation: "scope",
+    });
+    else if (refusal instanceof SendBudgetExhaustedError) rememberProxyErrorMessage(logCtx, refusal.message, {
+      status: 429, type: "rate_limit_error", code: refusal.code, presentation: "send",
+    });
     if (refusal instanceof AdmissionModelDeniedError) {
       return {
-        type: "error", message: refusal.message, status: 403,
-        errorType: MODEL_NOT_ALLOWED_FOR_KEY, code: MODEL_NOT_ALLOWED_FOR_KEY, retryable: false,
+        type: "error", message: MODEL_SCOPE_DENIED_MESSAGE, status: MODEL_SCOPE_DENIED_STATUS,
+        errorType: MODEL_SCOPE_DENIED_TYPE, code: MODEL_SCOPE_DENIED_CODE, retryable: false,
       };
     }
     if (refusal instanceof SendBudgetExhaustedError) return {

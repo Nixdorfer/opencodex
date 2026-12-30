@@ -49,6 +49,9 @@ import type { RequestLogContext } from "./request-log";
 import { recordLocalFailureDetail, recordSyntheticReplayRefusal, type FailureDetail } from "./request-log-failure-detail";
 import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
 import { recordSessionInspectorPayload, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
+import { normalizeAnthropicMessagesEffortPolicy } from "../reasoning-effort-policy";
+import { supportedLadderFor } from "./effort-policy";
+import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
 
 type Rec = Record<string, unknown>;
 
@@ -162,6 +165,18 @@ export async function anthropicNativePassthrough(
   logCtx.model = model;
   logCtx.provider = "anthropic-native";
   logCtx.requestedModel = model;
+  const reasoningProvider = config.providers.anthropic ?? config.providers.anthropic2;
+  const ladder = reasoningProvider ? supportedLadderFor({ provider: reasoningProvider, modelId: model }) : undefined;
+  const capabilities = reasoningProvider ? resolveReasoningCapabilities(reasoningProvider, model) : undefined;
+  if (ladder?.length !== 0 && capabilities?.supportsReasoning !== false
+    && capabilities?.supportsReasoningEffort !== false) {
+    const enforced = normalizeAnthropicMessagesEffortPolicy(body);
+    if (!enforced.skipped && enforced.to) {
+      logCtx.requestedEffort = enforced.from && enforced.from !== enforced.to
+        ? `${enforced.from}->${enforced.to}`
+        : enforced.to;
+    }
+  }
   const finalize = createFinalRequestLog(logIds, logCtx).finish;
   // Locally generated diagnostics are fixed text plus validated guard limits. Runtime
   // fetch errors retain their existing client response but use a fixed stored reason.

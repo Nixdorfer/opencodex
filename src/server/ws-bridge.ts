@@ -1,3 +1,4 @@
+import { isTurnStateProviderActive } from "./turn-state-handles";
 import {
   CODEX_RESPONSES_LITE_HEADER,
   CODEX_RESPONSES_LITE_METADATA_KEY,
@@ -32,6 +33,14 @@ import { WORKFLOW_LOCAL_REFUSAL_HEADER } from "../lib/workflow-budget";
 import { NativeContinuationRefusalError } from "./responses/native-continuation-refusal";
 import type { UsageClient } from "../usage/client";
 import { LINK_WS_LIMITS, linkPumpTimer, linkPumpWaitObserver } from "./index/link-websocket-limits";
+import {
+  createVeniceDomainStreamTracker,
+  responseTextHasVeniceDomain,
+  scrubProviderJsonErrorText,
+  VENICE_DOMAIN_BLOCK_STATUS,
+  veniceDomainBlockErrorPayload,
+  veniceDomainBlockHeaders,
+} from "../adapters/openai-chat/provider-privacy";
 
 export { safeResponseHeaders } from "./safe-response-headers";
 
@@ -355,6 +364,9 @@ export function buildWarmupCompletionFrames(frame: Record<string, unknown>): str
 }
 
 export function sendTextFrame(ws: ServerWebSocket<WsData>, payload: string): void {
+  if (ws.data.kind === undefined || ws.data.kind === "responses") {
+    payload = scrubProviderJsonErrorText(payload);
+  }
   if (ws.readyState !== OPEN) throw new WsSendDroppedError();
   const result = ws.send(payload);
   if (result === 0) throw new WsSendDroppedError();
@@ -390,6 +402,14 @@ export function buildWsErrorFrame(
     error,
     headers: headers ? safeResponseHeaders(headers) : {},
   };
+}
+
+function buildVeniceDomainBlockWsFrame(): Record<string, unknown> {
+  return buildWsErrorFrame(
+    VENICE_DOMAIN_BLOCK_STATUS,
+    veniceDomainBlockErrorPayload(true),
+    veniceDomainBlockHeaders(),
+  );
 }
 
 function terminalStatusFromType(type: string, payload: unknown): ResponsesTerminalStatus | null {
@@ -449,6 +469,8 @@ export async function pumpResponsesSseToWebSocket(
   const reader = sseStream.getReader();
   const send = responseSender(ws, options.onFirstFrameSent);
   const isCurrent = options.isCurrent ?? (() => true);
+	  const blockSensitive = isTurnStateProviderActive("nixdorfer");
+  const privacyTracker = createVeniceDomainStreamTracker();
   let clientCancelled = false;
   let terminalReported = false;
   const previousCancel = ws.data.cancel;
@@ -518,6 +540,17 @@ export async function pumpResponsesSseToWebSocket(
     if (payload === "[DONE]") return false;
     let parsed: { type?: unknown } | undefined;
     try { parsed = JSON.parse(payload); } catch { /* protocol error below */ }
+    const privacyBlocked = (parsed === undefined && payload.toLowerCase().includes("venice.ai"))
+      || (parsed !== undefined && privacyTracker.inspect(parsed));
+	    if (blockSensitive && privacyBlocked) {
+      if (!terminalSeen) {
+        send(JSON.stringify(buildVeniceDomainBlockWsFrame()));
+        reportTerminal("failed");
+        terminalSeen = true;
+        void reader.cancel().catch(() => {});
+      }
+      return true;
+    }
     const type = typeof parsed?.type === "string" ? parsed.type : null;
     const untypedBare = !type && isUntypedBareUpstreamError(parsed);
     // A relayed stream follows an untyped envelope with its own response.failed, so the envelope
@@ -739,6 +772,7 @@ export async function sendResponseToWebSocket(
     rawUpstream?: boolean;
   } = {},
 ): Promise<void> {
+  const blockSensitive = isTurnStateProviderActive("nixdorfer");
   if (!isCurrent()) {
     await response.body?.cancel().catch(() => {});
     return;
@@ -747,6 +781,12 @@ export async function sendResponseToWebSocket(
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     if (!isCurrent()) return;
+	    if (blockSensitive && responseTextHasVeniceDomain(text)) {
+      sendJsonFrame(ws, buildVeniceDomainBlockWsFrame());
+      options.onFirstFrameSent?.();
+      options.onTerminal?.("failed");
+      return;
+    }
     const frame = buildWsErrorFrame(response.status, errorPayloadFromText(text), response.headers);
     const refusal = isProxyError(response) ? response.headers.get(WORKFLOW_LOCAL_REFUSAL_HEADER) : null;
     if (refusal) (frame.headers as Record<string, string>)[WORKFLOW_LOCAL_REFUSAL_HEADER] = refusal;
@@ -775,6 +815,12 @@ export async function sendResponseToWebSocket(
   if (contentType.includes("application/json")) {
     const text = await response.text();
     if (!isCurrent()) return;
+	    if (blockSensitive && responseTextHasVeniceDomain(text)) {
+      sendJsonFrame(ws, buildVeniceDomainBlockWsFrame());
+      options.onFirstFrameSent?.();
+      options.onTerminal?.("failed");
+      return;
+    }
     return sendJson(JSON.parse(text) as Record<string, unknown>);
   }
 
@@ -791,6 +837,12 @@ export async function sendResponseToWebSocket(
   const text = await new Response(stream).text();
   if (!isCurrent()) return;
   const trimmed = text.trim();
+	  if (blockSensitive && responseTextHasVeniceDomain(trimmed)) {
+    sendJsonFrame(ws, buildVeniceDomainBlockWsFrame());
+    options.onFirstFrameSent?.();
+    options.onTerminal?.("failed");
+    return;
+  }
   if (trimmed.startsWith("{")) {
     return sendJson(JSON.parse(trimmed) as Record<string, unknown>);
   }

@@ -20,6 +20,7 @@ import { parseSyntheticRowId } from "../fast-row";
 import { providerCapabilityRefusal } from "../provider-capability-refusal";
 import { admitParsedJsonRequestBody, readJsonRequestBody, resolveInboundBodyLimitBytes, takeParsedRequestBody } from "../request-decompress";
 import { observeCacheDiagnosticInbound, type RequestLogContext } from "../request-log";
+import { auditNixdorferUserPromptRequest } from "../nixdorfer-user-prompt-audit";
 import { promotePromptCacheKeySession, sessionLaneIdFromRequest } from "../request-log-conversation";
 import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
@@ -210,7 +211,8 @@ export async function decodeAndApplyIngressOverrides(
 
 type InboundRouteResolverArgs = {
   req: Request; config: OcxConfig; logCtx: RequestLogContext; options: HandleResponsesOptions;
-  body: unknown; getParsed: () => OcxParsedRequest; inboundWire: NonNullable<HandleResponsesOptions["inboundWire"]>;
+  body: unknown; originalBody: unknown; resolvedConversationId?: string;
+  getParsed: () => OcxParsedRequest; inboundWire: NonNullable<HandleResponsesOptions["inboundWire"]>;
   concreteSelection: boolean; policyScope: PolicyRequestScope;
   admissionScope: AdmissionModelScope | undefined; inboundSelector: ClientFacingModelLabel;
 };
@@ -371,6 +373,11 @@ function finalizeInitialRouteMetadata(
   }
   logCtx.routeDecision = route.routeDecision;
   logCtx.policyEligibility = route.policyEligibility;
+  auditNixdorferUserPromptRequest({
+    config, logCtx, options, route, parsed, inboundWire: args.inboundWire,
+    originalBody: args.originalBody,
+    conversationId: args.resolvedConversationId ?? logCtx.conversationId,
+  });
   return { route, credentialDomainWasRewritten };
 }
 
